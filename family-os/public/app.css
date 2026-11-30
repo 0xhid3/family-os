@@ -1078,6 +1078,7 @@ body.is-signed-out .fos-main { margin-left: 0; }
 }
 /* アルバム: 上げた人で絞る・まとめてダウンロード */
 .fos-albumtools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 4px 0 16px; }
+.fos-albumtools__edit { display: inline-flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
 .fos-albumtools .fos-btn svg { width: 15px; height: 15px; margin-right: 4px; }
 .fos-pagehead .fos-albumtools { margin: 16px 0 0; }
 .fos-dlpanel { position: fixed; right: 20px; bottom: 20px; z-index: 50; display: grid; gap: 8px; width: min(340px, calc(100vw - 40px)); padding: 16px 18px; border-radius: 16px; background: var(--layer); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18); }
@@ -1782,6 +1783,11 @@ section.fos-card:not(.fos-card--pad) > .fos-skel, .fos-feed .fos-skel--feed { pa
   .fos-dock .fos-dock__ic svg, .fos-dock .fos-dock__add svg { width: 20px; height: 20px; }
   .fos-dock .fos-albumtools .fos-muted { flex: 0 0 100%; order: 2; font-size: 12px; }
   .fos-dock #dl-all { display: none; }   /* バーの ⬇ と同じなので、開いた中には出さない */
+  .fos-dock #dl-album { display: none; }
+  /* アルバムの中: 追加ボタンは下のバーの ＋ に寄せる。名前・日付の変更は、開いた中に */
+  .fos-main:has(.fos-dock) .fos-albumhead__acts { display: none; }
+  .fos-dock .fos-dock__spacer { display: block; flex: 1 1 auto; }
+  .fos-dock .fos-albumtools__edit { flex: 0 0 100%; display: flex; flex-wrap: wrap; gap: 8px; }
   .fos-dock .fos-callegend { margin: 0; }
 }
 
