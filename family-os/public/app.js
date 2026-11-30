@@ -946,7 +946,8 @@ function postShell(items, th, inner) {
       ${inner}
     </article>`;
 }
-const HEART = 'M12 20s-7-4.3-7-9.5a4 4 0 0 1 7-2.6 4 4 0 0 1 7 2.6C19 15.7 12 20 12 20z';
+// いいねのハート(丸みのある形。タイムライン・アルバムの写真・拡大表示で同じものを使う)
+const HEART = 'M12 20.3c-.3 0-.6-.1-.8-.3C6.7 16.3 3.5 13.3 3.5 9.4c0-2.7 2.1-4.8 4.7-4.8 1.5 0 2.9.7 3.8 1.9.9-1.2 2.3-1.9 3.8-1.9 2.6 0 4.7 2.1 4.7 4.8 0 3.9-3.2 6.9-7.7 10.6-.2.2-.5.3-.8.3z';
 function commentFoot(th, cc, lk, liked, extra = '') {
   if (!th) return '';
   // X の投稿の下の段のように: アイコンと数だけ(コメント・いいね・提案ならタスク・会議・残す・いらない)
@@ -5275,18 +5276,18 @@ async function viewAlbum(main, id, openPhoto = null) {
           <label class="fos-btn fos-btn--primary">${svg('M12 5v14M5 12h14')}写真・動画を追加<input type="file" id="pick" accept="image/*,video/*" multiple hidden></label>
         </div></div>
       <div class="fos-dock fos-dock--noq${dockWasOpen ? ' is-open' : ''}">
-        ${ups.length > 1 ? dockToggle(ICON_PERSON, 'album-photo-sum', '上げた人で絞る') : '<span class="fos-dock__m fos-dock__spacer"></span>'}
+        ${ups.length ? dockToggle(ICON_PERSON, 'album-photo-sum', '上げた人で絞る') : '<span class="fos-dock__m fos-dock__spacer"></span>'}
         ${album.can_edit ? `<button class="fos-dock__ic fos-dock__m" type="button" id="album-more-m" aria-label="アルバムの編集">${svg('M6 12h.01M12 12h.01M18 12h.01')}</button>` : ''}
         <button class="fos-dock__ic fos-dock__m" type="button" id="dl-album-m" aria-label="まとめてダウンロード">${svg('M12 4v11M7 10l5 5 5-5M5 20h14')}</button>
         ${dockAdd('写真・動画を追加', 'id="pick-m"')}
         <div class="fos-albumtools fos-albumtools--detail fos-dock__panel">
-          ${ups.length > 1 ? `<div class="fos-seg fos-seg--sm" id="ph-filter"><button class="${!pick ? 'is-active' : ''}" data-v="">すべて(${album.photos.length})</button>${ups.map(([nm, n]) => `<button class="${pick === nm ? 'is-active' : ''}" data-v="${esc(nm)}">${esc(nm)}(${n})</button>`).join('')}</div>`
+          ${ups.length ? `<div class="fos-seg fos-seg--sm" id="ph-filter"><button class="${!pick ? 'is-active' : ''}" data-v="">すべて(${album.photos.length})</button>${ups.map(([nm, n]) => `<button class="${pick === nm ? 'is-active' : ''}" data-v="${esc(nm)}">${esc(nm)}(${n})</button>`).join('')}</div>`
             : `<span class="fos-muted">${ups.map(([nm, n]) => `${esc(nm)}が${n}枚上げました`).join('')}</span>`}
           <button class="fos-btn fos-btn--ghost fos-btn--sm" id="dl-album" type="button">${svg('M12 4v11M7 10l5 5 5-5M5 20h14')}${pick ? `${esc(pick)}の分を` : ''}まとめてダウンロード(${fmtBytes(shownPhotos.reduce((n, p) => n + (p.size || 0), 0))})</button>
           ${album.can_edit ? `<span class="fos-albumtools__edit"><button class="fos-btn fos-btn--ghost fos-btn--sm" id="rename" type="button">${svg('M4 20h4L18.5 9.5a2.1 2.1 0 0 0-4-4L4 16v4z')}名前を変える</button><button class="fos-btn fos-btn--ghost fos-btn--sm" id="redate" type="button">${svg('M5 6.5h14v13H5zM5 10.5h14M9 4v4M15 4v4')}日付を変える</button><button class="fos-btn fos-btn--ghost fos-btn--sm fos-albumtools__del" id="del-album" type="button">${svg('M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12')}アルバムを消す</button></span>` : ''}
         </div>
       </div>`;
-    if (ups.length > 1) $('#album-photo-sum').textContent = pick || 'すべての人';
+    if (ups.length) $('#album-photo-sum').textContent = pick || 'すべての人';
     // スマホの ⋯: 名前・日付の変更と消すを、確認と同じダイアログで選ぶ(パソコンは見出しの下のボタン)
     const more = $('#album-more-m');
     if (more) more.onclick = async () => {
@@ -5303,7 +5304,7 @@ async function viewAlbum(main, id, openPhoto = null) {
         <button class="fos-tile" data-open="${p.id}" aria-label="${p.kind === 'video' ? '動画' : '写真'}を開く">
           ${p.has_thumb ? `<img src="${photoSrc(p.id, true)}" alt="" loading="lazy">` : `<span class="fos-tile__ph">${svg(p.kind === 'video' ? PLAY : 'M4 6.5h16v11H4zM4 15l4.5-4 3.5 3 3-2.5L20 15')}</span>`}
           ${p.kind === 'video' ? `<span class="fos-tile__video">${svg(PLAY)}</span>` : ''}
-          ${p.likes ? `<span class="fos-tile__likes">♥ ${p.likes}</span>` : ''}
+          ${p.likes ? `<span class="fos-tile__likes">${svg(HEART, 'fos-heart')}${p.likes}</span>` : ''}
         </button>`).join('')}</div>`).join('') : `<section class="fos-card">${emptyState('「写真・動画を追加」から上げてください')}</section>`;
     fillVideoThumbs(shownPhotos);
     $('#pick').onchange = (e) => { upload([...e.target.files]); e.target.value = ''; };
@@ -5639,7 +5640,7 @@ function openViewer(album, startId, reload) {
       <div class="fos-viewer__bar">
         <div class="fos-viewer__info"><strong>${esc(p.uploaded_by_name ?? '')}</strong><span>${when2}</span>${p.taken_at && kidsAgesOn(p.taken_at.slice(0, 10)) ? `<span class="fos-viewer__ages">${esc(kidsAgesOn(p.taken_at.slice(0, 10)))}</span>` : ''}${p.caption ? `<p>${esc(p.caption)}</p>` : ''}</div>
         <div class="fos-viewer__acts">
-          <button class="fos-viewer__like ${p.liked ? 'is-on' : ''}" data-act="like" aria-pressed="${!!p.liked}">♥ <span>${p.likes || ''}</span></button>
+          <button class="fos-viewer__like ${p.liked ? 'is-on' : ''}" data-act="like" aria-pressed="${!!p.liked}">${svg(HEART, 'fos-heart')} <span>${p.likes || ''}</span></button>
           <button class="fos-viewer__like" data-act="comments">コメント ${p.comments || ''}</button>
         </div>
       </div>
