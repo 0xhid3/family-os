@@ -5265,11 +5265,12 @@ async function viewAlbum(main, id, openPhoto = null) {
     // スマホでは、絞り込み・名前や日付の変更・ダウンロード・追加を下のバーに寄せる(パソコンでは今までどおり見出しの下)
     const dockWasOpen = !!document.querySelector('#album-head .fos-dock.is-open');
     const hasPanel = ups.length > 1 || album.can_edit;
+    // 日付と年齢は、日ごとの見出しに出す。撮影日の分かる写真がないアルバムだけ、アルバムの日付と年齢を見出しの下に出す(同じことを2回出さない)
+    const headDate = album.event_date && !groups.some((g) => g.d);
     $('#album-head').innerHTML = `
       <p class="fos-eyebrow"><a href="#/albums">アルバム</a> ›</p>
       <div class="fos-albumhead"><div><h1 class="fos-h1">${esc(album.title)}</h1>
-        <p class="fos-sub">${album.photos.length}枚${album.event_date ? ` · ${md(album.event_date)}` : ''} · ${esc(album.created_by_name ?? '')}さんが作成</p>
-        ${album.event_date && kidsAgesOn(album.event_date) ? `<p class="fos-sub fos-albumhead__ages">${esc(kidsAgesOn(album.event_date))}</p>` : ''}
+        <p class="fos-sub">${album.photos.length}枚${headDate ? ` · ${md(album.event_date)}${kidsAgesOn(album.event_date) ? ` · ${esc(kidsAgesOn(album.event_date))}` : ''}` : ''} · ${esc(album.created_by_name ?? '')}さんが作成</p>
 </div>
         <div class="fos-btnrow fos-albumhead__acts">
           <label class="fos-btn fos-btn--primary">${svg('M12 5v14M5 12h14')}写真・動画を追加<input type="file" id="pick" accept="image/*,video/*" multiple hidden></label>
