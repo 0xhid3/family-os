@@ -5627,6 +5627,13 @@ function richText(src, clamp = false) {
     // 最後の手順のあとに続く「出典は…」「よければ…」は、箇条書きから出す
     t = t.replace(/(\n\d+\. [^\n]*?。)\s*((?:出典|参考|よければ|なお|ほかに)[^\n]*)$/, '$1\n\n$2');
   }
+  // 「こども家庭庁の児童手当(https://…)」のように、名前のあとに括弧で URL が続くものは、名前をリンクにする
+  t = t.replace(/([^\n、。：:「」『』\s()（）\[\]]{1,60})[(（](https:\/\/[^\s)）]+)[)）]/g, (_, pre, url) => {
+    // 「出典は〇〇」「〇〇と△△」の「は」「と」「や」より後ろだけを名前にする(短くなりすぎるときは全部)
+    const cut = Math.max(pre.lastIndexOf('は'), pre.lastIndexOf('と'), pre.lastIndexOf('や'));
+    const label = cut >= 0 && pre.length - cut - 1 >= 3 ? pre.slice(cut + 1) : pre;
+    return `${pre.slice(0, pre.length - label.length)}[${label}](${url})`;
+  });
   const html = `<div class="fos-md fos-md--comment">${mdLite(t)}</div>`;
   const long = t.length > 140 || t.split('\n').filter((l) => l.trim()).length > 4;
   return clamp && long ? `<div class="fos-clamp">${html}</div><button class="fos-more" type="button" data-more>さらに表示</button>` : html;
