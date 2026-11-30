@@ -1,5 +1,6 @@
 import type { Env, Member } from './types';
 import { isAdmin } from './toolkit';
+import { crossSite } from './web';
 
 // 家族のアイコン。
 //   画像は R2(PHOTOS)の avatars/<member id>/<時刻>.<拡張子> に置き、members.avatar_key で指す。
@@ -29,8 +30,7 @@ export async function handleAvatarApi(req: Request, env: Env, me: Member, path: 
     return new Response(obj.body, { headers: { 'content-type': obj.httpMetadata?.contentType ?? 'image/jpeg', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' } });
   }
 
-  const origin = req.headers.get('origin');
-  if (origin && origin !== new URL(req.url).origin) return Response.json({ error: 'forbidden' }, { status: 403 });
+  if (crossSite(req)) return Response.json({ error: 'forbidden' }, { status: 403 });
   if (me.id !== id && !isAdmin(me)) return Response.json({ error: 'アイコンを変えられるのは本人と管理者だけです' }, { status: 403 });
 
   if (req.method === 'PUT') {

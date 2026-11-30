@@ -1,6 +1,7 @@
 import type { Env, Member, ToolSpec } from './types';
 import { familyProfile, requireParent, ToolError, type Handler } from './toolkit';
 import { describeNow } from './time';
+import { crossSite } from './web';
 import { agentTarget, postToAgent } from './agent-target';
 
 // 家族会議を録音して、文字起こしから議事録を作る(画面の「家族経営 › 議事録」)。
@@ -31,8 +32,7 @@ export async function handleMinutesAudioApi(req: Request, env: Env, me: Member, 
   const dm = path.match(/^\/api\/minutes\/drafts\/(\d+)$/);
   if (req.method === 'GET' && dm) return me.role === 'parent' ? draftStatus(env, Number(dm[1])) : bad('議事録を作れるのは親だけです', 403);
   if (req.method !== 'POST' || (path !== '/api/minutes/transcribe' && path !== '/api/minutes/draft')) return null;
-  const origin = req.headers.get('origin');
-  if (origin && origin !== new URL(req.url).origin) return bad('forbidden', 403);
+  if (crossSite(req)) return bad('forbidden', 403);
   if (me.role !== 'parent') return bad('議事録を作れるのは親だけです', 403);
 
   if (path === '/api/minutes/transcribe') {

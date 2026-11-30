@@ -14,7 +14,7 @@
 //
 // 公開鍵は、ブラウザの getPublicKey()(SPKI 形式)で受け取り、authenticatorData の中の鍵と同じかを確かめる。証明書(attestation)は求めない。
 import type { Env } from './types';
-import { clientHash, sessionMember, startSession } from './web';
+import { clientHash, crossSite, sessionMember, startSession } from './web';
 import { brandInfo } from './brand';
 import { finishGrant, grantMember } from './line-login';
 import { notifySafe } from './notify';
@@ -151,8 +151,7 @@ async function verifySignature(alg: number, spki: Uint8Array, sig: Uint8Array, d
 
 export async function handlePasskey(req: Request, env: Env, path: string): Promise<Response> {
   if (req.method !== 'GET') {
-    const origin = req.headers.get('origin');
-    if (origin && origin !== new URL(req.url).origin) return fail('forbidden', 403);
+    if (crossSite(req)) return fail('forbidden', 403);
   }
   const body: any = req.method === 'POST' ? await req.json().catch(() => ({})) : {};
   const rpId = new URL(req.url).hostname;
