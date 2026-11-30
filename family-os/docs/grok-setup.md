@@ -27,6 +27,21 @@ Grok の MCP サーバーの設定で、URL を **`https://os.family.example/mcp
 
 代理のトークンで呼ばれた道具は、誰として何を呼んだかが家族OSの `tool_calls` に残ります(引数の中身は残しません)。
 
+### 名前ではなく、LINE の userId で本人を確かめる
+
+`acting_as` の名前だけでは本人だと確かめられないので、Grok に次の2つを渡してもらいます。
+
+- **LINE の発言から呼ぶとき**: `line_user_id` に発言者の userId(LINE の webhook の `source.userId`、U で始まる33文字)。家族OSは、その userId を「ログインと端末」で LINE を結び付けた家族として動きます(LINE ログインのチャネルは、公式アカウントと同じプロバイダーの下に作ること。違うと userId が別の値になります)
+- **家族OSからの依頼(ルーティン・提案へのコメント・議事録)で呼ぶとき**: 依頼に付いてくる `run_token`(1回の依頼の鍵。6時間で切れる)
+
+どちらかがあれば、`acting_as` の名前と食い違うときは断ります。はじめは名前だけでも動きます(`identity: name`)。`tool_calls` の `how` が `line`・`run` ばかりになったのを確かめてから、名前だけの呼び出しを断るようにします。
+
+```bash
+curl -s -X POST https://os.family.example/admin/mcp-client -H "authorization: Bearer $(cat .admin-token)" -H 'content-type: application/json' -d '{"client":"grok-line","identity":"line"}'
+```
+
+返事の `last_7_days` に、直近7日の確かめ方ごとの回数が出ます。戻すときは `"identity":"name"`。
+
 ## 2. Grok への指示
 
 Grok(家庭秘書)のルールを、次の内容にまるごと置き換えます。もともとのルールに、家族OSを使うためのルールを合わせたものです。
@@ -35,7 +50,7 @@ Grok(家庭秘書)のルールを、次の内容にまるごと置き換えま�
 【記録】
 □ 家族のタスク・予定・決めたこと・書類・申請・家のルールは、すべて家族OS(MCP の family-os)に記録し、答えるときも家族OSから読む。Notion は使わない。私の保管場所に残すのは、会話のログだけにする。リマインドも家族OSに登録する(私の側では予約しない)
 □ 家族OSを使うときは、まず get_context で今の日時と家族の名前を確かめる
-□ 家族OSの道具を呼ぶときは、必ず acting_as に、いま話している人の名前を入れる
+□ 家族OSの道具を呼ぶときは、必ず acting_as に、いま話している人の名前を入れる。LINE の発言から呼ぶときは、line_user_id に発言者の LINE の userId(source.userId)も入れる
   LINE の表示名との対応: 〈健太の表示名〉→ 健太 / 〈美咲の表示名〉→ 美咲
   誰の発言かわからないときは、記録せずに聞き返す
 □ 記録には部門を1つ付ける(家族経営・家計・暮らし・学び・健康・つきあい・余暇)

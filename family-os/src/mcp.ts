@@ -33,9 +33,12 @@ const BASE_INSTRUCTIONS = `家族の記録の仕組み(family-os)です。家族
 
 const DELEGATE_INSTRUCTIONS = `
 - このトークンは代理用です。どの道具にも acting_as に「いま話している家族の名前」を必ず入れてください。権限はその人のものになります。話している人がわからないときは、記録せずに聞き返してください。
+- LINE の発言から道具を呼ぶときは、line_user_id に発言者の LINE の userId(webhook の source.userId)を入れてください。家族OSからの依頼(ルーティン・提案へのコメント・議事録)で呼ぶときは、依頼に付いてきた run_token を入れてください。家族OSは名前ではなく、これで本人を確かめます。
 - 代理のトークンでは、管理者だけの操作(ルーティンやメールのルールの追加・変更など)と、消す操作はできません。頼まれたら「画面で、本人がログインしてやってね」と返してください。`;
 
 const ACTING_AS = { type: 'string', description: 'いま話している家族の名前(代理のトークンでは必須)' };
+const LINE_USER_ID = { type: 'string', description: 'LINE の発言から呼ぶときは、その発言者の userId(LINE の webhook の source.userId。U で始まる33文字)。分かるときは必ず入れる' };
+const RUN_TOKEN = { type: 'string', description: '家族OSからの依頼(ルーティン・コメントへの返信・議事録)で呼ぶときは、その依頼に付いてきた run_token' };
 
 // 代理のトークンでは使わせない道具。acting_as は名乗った名前でしかなく、本人だと確かめられないため、
 // 家族の承認・権限の変更と、外の URL を読みに行く外部カレンダーの登録は、家族OSの画面(本人のログイン)でだけ行う
@@ -43,7 +46,7 @@ const DELEGATE_BLOCKED = new Set(['approve_member', 'update_member', 'manage_cal
 // 代理のトークンでは、消す操作も通さない(名乗っただけの人や、外から入った指示で、家族の記録を消されないように)
 const deletes = (a: Record<string, unknown>) => a.delete === true || a.delete === 'true' || a.delete_id != null || a.clear === true;
 
-type Caller = { kind: 'member'; me: Member } | { kind: 'delegate'; client: string };
+type Caller = { kind: 'member'; me: Member } | { kind: 'delegate'; client: string; identity: 'name' | 'line' };
 
 export async function hashToken(token: string): Promise<string> {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
@@ -64,8 +67,8 @@ async function authenticate(env: Env, req: Request, pathToken: string | undefine
   if (m) return m.status === 'active' ? { kind: 'member', me: m } : null;
   // 代理のトークンは家族のだれとしても動けるので、URL(ログに残る)では受け付けない。ヘッダーだけ
   if (pathToken) return null;
-  const c = await env.DB.prepare(`SELECT name FROM mcp_clients WHERE token_hash = ?`).bind(hash).first<{ name: string }>();
-  return c ? { kind: 'delegate', client: c.name } : null;
+  const c = await env.DB.prepare(`SELECT name, identity FROM mcp_clients WHERE token_hash = ?`).bind(hash).first<{ name: string; identity: string }>();
+  return c ? { kind: 'delegate', client: c.name, identity: c.identity === 'line' ? 'line' : 'name' } : null;
 }
 
 export async function handleMcp(req: Request, env: Env, pathToken?: string): Promise<Response> {
@@ -119,32 +122,28 @@ async function handleMessage(env: Env, caller: Caller, msg: any): Promise<object
     case 'tools/call': {
       const name = msg.params?.name;
       if (!toolSpecs.some((t) => t.name === name)) return rpcError(msg.id, -32602, `Unknown tool: ${name}`);
-      const { acting_as, ...args } = msg.params?.arguments ?? {};
+      const { acting_as, line_user_id, run_token, ...args } = msg.params?.arguments ?? {};
       if (delegate && (DELEGATE_BLOCKED.has(name) || deletes(args))) {
         await logCall(env, caller, null, name, args, false, 'blocked');
         return toolText(msg.id, JSON.stringify({ error: 'この操作は代理のトークンからはできません。画面で、本人がログインして行ってください' }), true);
       }
-      let me: Member;
+      let me: Member, how: 'member' | 'line' | 'run' | 'name' = 'member';
       if (caller.kind === 'member') {
         me = caller.me;
       } else {
-        const found = acting_as
-          ? await env.DB.prepare(`SELECT * FROM members WHERE name = ? AND status = 'active'`).bind(String(acting_as).trim()).first<Member>()
-          : null;
-        if (!found) {
-          const names = (await env.DB.prepare(`SELECT name FROM members WHERE status = 'active' ORDER BY id`).all<{ name: string }>()).results;
-          return toolText(msg.id, JSON.stringify({
-            error: acting_as ? `家族に「${acting_as}」がいません` : 'acting_as に、いま話している家族の名前を入れてください',
-            family: names.map((n) => n.name),
-          }), true);
+        const who = await delegateMember(env, caller, acting_as, line_user_id, run_token);
+        if ('error' in who) {
+          await logCall(env, caller, null, name, args, false, who.error, 'denied');
+          return toolText(msg.id, JSON.stringify(who), true);
         }
-        // 名乗っただけなので、管理者を名乗っても親の権限まで
-        me = { ...found, is_admin: 0 };
+        // 確かめられても、代理では管理者の権限は使わない(親の権限まで)
+        me = { ...who.member, is_admin: 0 };
+        how = who.how;
       }
       const out = await runTool({ env, me, via: delegate ? 'delegate' : 'mcp' }, name, args);
       let isError = false, error: string | null = null;
       try { const j = JSON.parse(out); if (j && typeof j === 'object' && 'error' in j) { isError = true; error = String(j.error).slice(0, 200); } } catch { /* 文字列のまま */ }
-      await logCall(env, caller, me.id, name, args, !isError, error);
+      await logCall(env, caller, me.id, name, args, !isError, error, how);
       return toolText(msg.id, out, isError);
     }
     default:
@@ -154,21 +153,69 @@ async function handleMessage(env: Env, caller: Caller, msg: any): Promise<object
 
 // MCP から呼ばれた道具を残す(道具の名前・誰として・対象の id・うまくいったか。引数の中身は残さない)。
 // 残せなくても道具の返事は返す。180日より前のものは、ときどきしまう
-async function logCall(env: Env, caller: Caller, memberId: number | null, tool: string, args: Record<string, unknown>, ok: boolean, error: string | null) {
+async function logCall(env: Env, caller: Caller, memberId: number | null, tool: string, args: Record<string, unknown>, ok: boolean, error: string | null, how: string | null = null) {
   try {
     const target = Number.isInteger(args.id) ? Number(args.id) : null;
-    await env.DB.prepare(`INSERT INTO tool_calls (via, client, member_id, tool, target_id, ok, error) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-      .bind(caller.kind === 'delegate' ? 'delegate' : 'mcp', caller.kind === 'delegate' ? caller.client : null, memberId, tool, target, ok ? 1 : 0, error).run();
+    await env.DB.prepare(`INSERT INTO tool_calls (via, client, member_id, tool, target_id, ok, error, how) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(caller.kind === 'delegate' ? 'delegate' : 'mcp', caller.kind === 'delegate' ? caller.client : null, memberId, tool, target, ok ? 1 : 0, error, how).run();
     if (Math.random() < 0.01) await env.DB.prepare(`DELETE FROM tool_calls WHERE at < datetime('now', '-180 days')`).run();
   } catch (e) {
     console.error('tool call log failed', e);
   }
 }
 
+// 代理の呼び出しで、だれとして動くかを決める。
+//   line_user_id(LINE の発言者)… その userId が結び付いた家族。acting_as と違えば断る
+//   run_token(家族OSからの依頼の鍵)… その依頼で決めた家族。acting_as と違えば断る
+//   どちらもないとき … identity が name なら acting_as の名前で(名乗っただけ)。line なら断る
+async function delegateMember(env: Env, caller: Extract<Caller, { kind: 'delegate' }>, actingAs: unknown, lineUserId: unknown, runToken: unknown):
+  Promise<{ member: Member; how: 'line' | 'run' | 'name' } | { error: string; family?: string[] }> {
+  const named = actingAs ? String(actingAs).trim() : '';
+  const check = (m: Member | null, how: 'line' | 'run', missing: string) => {
+    if (!m) return { error: missing };
+    if (named && named !== m.name) return { error: `acting_as(${named})と、${how === 'line' ? 'LINE の発言者' : 'この依頼'}(${m.name})がちがいます。発言者の名前を確かめてください` };
+    return { member: m, how };
+  };
+  if (lineUserId) {
+    const id = String(lineUserId).trim();
+    if (!/^U[0-9a-f]{32}$/.test(id)) return { error: 'line_user_id は、LINE の userId(U で始まる33文字)を入れてください' };
+    const m = await env.DB.prepare(`SELECT * FROM members WHERE line_user_id = ? AND status = 'active'`).bind(id).first<Member>();
+    return check(m, 'line', 'この LINE の人は、まだ家族OSに結び付いていません。本人に、家族OSの「ログインと端末」から「LINE を結び付ける」を押してもらってください');
+  }
+  if (runToken) {
+    const m = await env.DB.prepare(
+      `SELECT m.* FROM agent_runs r JOIN members m ON m.id = r.member_id WHERE r.token_hash = ? AND r.expires_at > ? AND m.status = 'active'`,
+    ).bind(await hashToken(String(runToken)), new Date().toISOString()).first<Member>();
+    return check(m, 'run', 'run_token が正しくないか、期限が切れています(依頼から6時間)');
+  }
+  if (caller.identity === 'line') return { error: 'LINE の発言なら line_user_id(発言者の userId)、家族OSからの依頼なら run_token を入れてください' };
+  const found = named ? await env.DB.prepare(`SELECT * FROM members WHERE name = ? AND status = 'active'`).bind(named).first<Member>() : null;
+  if (!found) {
+    const names = (await env.DB.prepare(`SELECT name FROM members WHERE status = 'active' ORDER BY id`).all<{ name: string }>()).results;
+    return { error: named ? `家族に「${named}」がいません` : 'acting_as に、いま話している家族の名前を入れてください', family: names.map((n) => n.name) };
+  }
+  return { member: found, how: 'name' };
+}
+
+// 家族OSから頼み先に頼むときの、1回の依頼の鍵を作る(src/agent-target.ts の postToAgent から)
+export async function issueRunToken(env: Env, memberName: string | null, purpose: string): Promise<string | null> {
+  if (!memberName) return null;
+  const m = await env.DB.prepare(`SELECT id FROM members WHERE name = ? AND status = 'active'`).bind(memberName).first<{ id: number }>();
+  if (!m) return null;
+  const token = newToken();
+  const now = new Date().toISOString();
+  await env.DB.batch([
+    env.DB.prepare(`DELETE FROM agent_runs WHERE expires_at < ?`).bind(now),
+    env.DB.prepare(`INSERT INTO agent_runs (token_hash, member_id, purpose, expires_at) VALUES (?, ?, ?, ?)`)
+      .bind(await hashToken(token), m.id, purpose, new Date(Date.now() + 6 * 3600_000).toISOString()),
+  ]);
+  return token;
+}
+
 function withActingAs(schema: Record<string, any>) {
   return {
     ...schema,
-    properties: { acting_as: ACTING_AS, ...(schema.properties ?? {}) },
+    properties: { acting_as: ACTING_AS, line_user_id: LINE_USER_ID, run_token: RUN_TOKEN, ...(schema.properties ?? {}) },
     required: ['acting_as', ...(schema.required ?? [])],
   };
 }
@@ -183,6 +230,18 @@ function rpcResult(id: unknown, result: unknown) {
 
 function rpcError(id: unknown, code: number, message: string) {
   return { jsonrpc: '2.0', id, error: { code, message } };
+}
+
+// ───────── 管理用: 代理のトークンの確かめ方 ─────────
+// 使った確かめ方を tool_calls(how)で見てから、line に切り替える
+export async function setClientIdentity(env: Env, a: { client?: string; identity?: string }) {
+  if (!a.client || (a.identity !== 'line' && a.identity !== 'name')) throw new ToolError('client と identity(line か name)を指定してください');
+  const r = await env.DB.prepare(`UPDATE mcp_clients SET identity = ? WHERE name = ?`).bind(a.identity, a.client).run();
+  if (!r.meta.changes) throw new ToolError(`代理のトークン「${a.client}」がありません`);
+  const recent = (await env.DB.prepare(
+    `SELECT how, count(*) AS n FROM tool_calls WHERE via = 'delegate' AND client = ? AND at >= datetime('now', '-7 days') GROUP BY how`,
+  ).bind(a.client).all<{ how: string | null; n: number }>()).results;
+  return { client: a.client, identity: a.identity, last_7_days: Object.fromEntries(recent.map((x) => [x.how ?? '(記録なし)', x.n])) };
 }
 
 // ───────── 管理用: トークンの発行・取り消し ─────────
