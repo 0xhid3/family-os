@@ -11,7 +11,7 @@ import { leisureToolSpecs, leisureHandlers } from './leisure';
 import { livingToolSpecs, livingHandlers } from './living';
 import { kidSavingsToolSpecs, kidSavingsHandlers } from './kid-savings';
 import { featureRequestToolSpecs, featureRequestHandlers } from './feature-requests';
-import { insightActionToolSpecs, insightActionHandlers } from './insight-actions';
+import { insightActionToolSpecs, insightActionHandlers, DISMISS_REASONS } from './insight-actions';
 import { minutesDraftToolSpecs, minutesDraftHandlers } from './minutes-audio';
 import { reminderToolSpecs, reminderHandlers } from './reminder-tools';
 import { prefToolSpecs, prefHandlers } from './prefs';
@@ -490,15 +490,8 @@ const handlers: Record<string, Handler> = {
       const recent = (await ctx.env.DB.prepare(
         `SELECT title, substr(created_at, 1, 10) AS posted_on FROM insights WHERE routine_id = ? ORDER BY id DESC LIMIT 6`,
       ).bind(r.id).all()).results;
-      // 「いらない」と言われた題(似た調べ物を減らす)と、「残す」になった題(好まれた調べ物)
-      const notWanted = (await ctx.env.DB.prepare(
-        `SELECT title FROM insights WHERE routine_id = ? AND status = 'archived' AND archived_by IS NOT NULL ORDER BY id DESC LIMIT 8`,
-      ).bind(r.id).all<{ title: string }>()).results.map((x) => x.title);
-      const liked = (await ctx.env.DB.prepare(
-        `SELECT title FROM insights WHERE routine_id = ? AND saved_at IS NOT NULL ORDER BY saved_at DESC LIMIT 8`,
-      ).bind(r.id).all<{ title: string }>()).results.map((x) => x.title);
       const { department_id: _d, ...rest } = r;
-      routines.push({ ...rest, send_line: !!r.send_line, recent, not_wanted: notWanted, liked });
+      routines.push({ ...rest, send_line: !!r.send_line, recent, ...(await routineFeedback(ctx.env, r.id, today)) });
     }
     return { today: describeNow(), family: await familyProfile(ctx.env), context: notes, due: routines };
   },
@@ -1122,6 +1115,51 @@ async function participantIds(ctx: Ctx, names: unknown): Promise<number[]> {
     if (m) ids.push(m.id);
   }
   return ids;
+}
+
+// ルーティンの提案への家族の反応(get_due_routines で渡す)。
+//   feedback   … 直近60日の提案ごとの反応(タスク・会議・残す・いいね・いらないとその理由)と、家族のコメント
+//   helpful    … 役に立った方向(タスク・会議・残す)の題
+//   avoid_topics … 「このテーマ自体いらない」と言われた題(180日)。テーマごと避けるのはこれだけ
+// 理由のない「いらない」は弱い反応として渡す(同じ題をくり返さないことだけに使う)
+async function routineFeedback(env: Env, routineId: number, today: string) {
+  const since = addDays(today, -60);
+  const rows = (await env.DB.prepare(
+    `SELECT id, title, substr(created_at, 1, 10) AS posted_on, saved_at, task_id, meeting_item_id, status, archived_by, dismiss_reason, dismiss_note
+     FROM insights WHERE routine_id = ? AND created_at >= ? ORDER BY id DESC LIMIT 12`,
+  ).bind(routineId, since).all<{ id: number; title: string; posted_on: string; saved_at: string | null; task_id: number | null; meeting_item_id: number | null; status: string; archived_by: number | null; dismiss_reason: string | null; dismiss_note: string | null }>()).results;
+  const ids = rows.map((x) => x.id);
+  const likes = new Map<number, number>(), comments = new Map<number, { by: string; body: string }[]>();
+  if (ids.length) {
+    const q = ids.map(() => '?').join(',');
+    for (const l of (await env.DB.prepare(`SELECT th, count(*) AS n FROM feed_likes WHERE th IN (${q}) GROUP BY th`).bind(...ids.map((i) => `insight:${i}`)).all<{ th: string; n: number }>()).results) {
+      likes.set(Number(l.th.slice(8)), l.n);
+    }
+    // 家族のコメント(家庭秘書の返信は入れない)。新しいものから、提案ごとに3つまで
+    for (const c of (await env.DB.prepare(
+      `SELECT c.insight_id, m.name AS by, c.body FROM insight_comments c JOIN members m ON m.id = c.member_id WHERE c.insight_id IN (${q}) ORDER BY c.id DESC`,
+    ).bind(...ids).all<{ insight_id: number; by: string; body: string }>()).results) {
+      const list = comments.get(c.insight_id) ?? [];
+      if (list.length < 3) list.push({ by: c.by, body: c.body.slice(0, 300) });
+      comments.set(c.insight_id, list);
+    }
+  }
+  const feedback = rows.map((x) => {
+    const reactions: string[] = [];
+    if (x.task_id) reactions.push('タスクにした');
+    if (x.meeting_item_id) reactions.push('家族会議で話すことにした');
+    if (x.saved_at) reactions.push('残した');
+    if (likes.get(x.id)) reactions.push(`いいね${likes.get(x.id)}`);
+    const dismissed = x.status === 'archived' && x.archived_by
+      ? { reason: x.dismiss_reason ? DISMISS_REASONS[x.dismiss_reason] ?? x.dismiss_reason : '理由なし(弱い反応。同じ題をくり返さないことだけに使う)', ...(x.dismiss_note ? { note: x.dismiss_note } : {}) }
+      : null;
+    return { title: x.title, posted_on: x.posted_on, reactions, ...(dismissed ? { dismissed } : {}), ...(comments.get(x.id)?.length ? { comments: comments.get(x.id)!.reverse() } : {}) };
+  });
+  const helpful = rows.filter((x) => x.task_id || x.meeting_item_id || x.saved_at).map((x) => x.title);
+  const avoidTopics = (await env.DB.prepare(
+    `SELECT title FROM insights WHERE routine_id = ? AND status = 'archived' AND dismiss_reason = 'topic' AND created_at >= ? ORDER BY id DESC LIMIT 8`,
+  ).bind(routineId, addDays(today, -180)).all<{ title: string }>()).results.map((x) => x.title);
+  return { feedback, helpful, avoid_topics: avoidTopics };
 }
 
 export async function runTool(ctx: Ctx, name: string, args: Record<string, unknown>): Promise<string> {
