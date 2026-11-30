@@ -4922,7 +4922,7 @@ function askChoice(message, choices) {
     dlg.className = 'fos-modal';
     dlg.innerHTML = `<form method="dialog" class="fos-form fos-form--modal">
       <p class="fos-field--full fos-askmsg">${esc(message)}</p>
-      <div class="fos-form__actions fos-field--full"><button class="fos-btn fos-btn--ghost" value="">やめる</button>${choices.map((c) => `<button class="fos-btn ${c.primary ? 'fos-btn--primary' : 'fos-btn--ghost'}" value="${esc(c.value)}">${esc(c.label)}</button>`).join('')}</div>
+      <div class="fos-form__actions fos-field--full${choices.length >= 3 ? ' fos-form__actions--stack' : ''}"><button class="fos-btn fos-btn--ghost" value="">やめる</button>${choices.map((c) => `<button class="fos-btn ${c.primary ? 'fos-btn--primary' : 'fos-btn--ghost'}${c.danger ? ' fos-btn--danger' : ''}" value="${esc(c.value)}">${esc(c.label)}</button>`).join('')}</div>
     </form>`;
     document.body.appendChild(dlg);
     dlg.showModal();
@@ -5264,7 +5264,6 @@ async function viewAlbum(main, id, openPhoto = null) {
     }
     // スマホでは、絞り込み・名前や日付の変更・ダウンロード・追加を下のバーに寄せる(パソコンでは今までどおり見出しの下)
     const dockWasOpen = !!document.querySelector('#album-head .fos-dock.is-open');
-    const hasPanel = ups.length > 1 || album.can_edit;
     // 日付と年齢は、日ごとの見出しに出す。撮影日の分かる写真がないアルバムだけ、アルバムの日付と年齢を見出しの下に出す(同じことを2回出さない)
     const headDate = album.event_date && !groups.some((g) => g.d);
     $('#album-head').innerHTML = `
@@ -5276,17 +5275,24 @@ async function viewAlbum(main, id, openPhoto = null) {
           <label class="fos-btn fos-btn--primary">${svg('M12 5v14M5 12h14')}写真・動画を追加<input type="file" id="pick" accept="image/*,video/*" multiple hidden></label>
         </div></div>
       <div class="fos-dock fos-dock--noq${dockWasOpen ? ' is-open' : ''}">
-        ${hasPanel ? dockToggle(ICON_FILTER, 'album-photo-sum', '絞り込み・アルバムの編集') : '<span class="fos-dock__m fos-dock__spacer"></span>'}
+        ${ups.length > 1 ? dockToggle(ICON_PERSON, 'album-photo-sum', '上げた人で絞る') : '<span class="fos-dock__m fos-dock__spacer"></span>'}
+        ${album.can_edit ? `<button class="fos-dock__ic fos-dock__m" type="button" id="album-more-m" aria-label="アルバムの編集">${svg('M6 12h.01M12 12h.01M18 12h.01')}</button>` : ''}
         <button class="fos-dock__ic fos-dock__m" type="button" id="dl-album-m" aria-label="まとめてダウンロード">${svg('M12 4v11M7 10l5 5 5-5M5 20h14')}</button>
         ${dockAdd('写真・動画を追加', 'id="pick-m"')}
         <div class="fos-albumtools fos-albumtools--detail fos-dock__panel">
-          ${ups.length > 1 ? `<span class="fos-albumtools__label">上げた人</span><div class="fos-seg fos-seg--sm" id="ph-filter"><button class="${!pick ? 'is-active' : ''}" data-v=""><span>すべて</span><small>${album.photos.length}</small></button>${ups.map(([nm, n]) => `<button class="${pick === nm ? 'is-active' : ''}" data-v="${esc(nm)}"><span>${esc(nm)}</span><small>${n}</small></button>`).join('')}</div>`
+          ${ups.length > 1 ? `<div class="fos-seg fos-seg--sm" id="ph-filter"><button class="${!pick ? 'is-active' : ''}" data-v="">すべて(${album.photos.length})</button>${ups.map(([nm, n]) => `<button class="${pick === nm ? 'is-active' : ''}" data-v="${esc(nm)}">${esc(nm)}(${n})</button>`).join('')}</div>`
             : `<span class="fos-muted">${ups.map(([nm, n]) => `${esc(nm)}が${n}枚上げました`).join('')}</span>`}
           <button class="fos-btn fos-btn--ghost fos-btn--sm" id="dl-album" type="button">${svg('M12 4v11M7 10l5 5 5-5M5 20h14')}${pick ? `${esc(pick)}の分を` : ''}まとめてダウンロード(${fmtBytes(shownPhotos.reduce((n, p) => n + (p.size || 0), 0))})</button>
-          ${album.can_edit ? `${ups.length > 1 ? '<span class="fos-albumtools__label">このアルバム</span>' : ''}<span class="fos-albumtools__edit"><button class="fos-btn fos-btn--ghost fos-btn--sm" id="rename" type="button">${svg('M4 20h4L18.5 9.5a2.1 2.1 0 0 0-4-4L4 16v4z')}名前を変える</button><button class="fos-btn fos-btn--ghost fos-btn--sm" id="redate" type="button">${svg('M5 6.5h14v13H5zM5 10.5h14M9 4v4M15 4v4')}日付を変える</button><button class="fos-btn fos-btn--ghost fos-btn--sm fos-albumtools__del" id="del-album" type="button">${svg('M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12')}アルバムを消す</button></span>` : ''}
+          ${album.can_edit ? `<span class="fos-albumtools__edit"><button class="fos-btn fos-btn--ghost fos-btn--sm" id="rename" type="button">${svg('M4 20h4L18.5 9.5a2.1 2.1 0 0 0-4-4L4 16v4z')}名前を変える</button><button class="fos-btn fos-btn--ghost fos-btn--sm" id="redate" type="button">${svg('M5 6.5h14v13H5zM5 10.5h14M9 4v4M15 4v4')}日付を変える</button><button class="fos-btn fos-btn--ghost fos-btn--sm fos-albumtools__del" id="del-album" type="button">${svg('M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12')}アルバムを消す</button></span>` : ''}
         </div>
       </div>`;
-    if (hasPanel) $('#album-photo-sum').textContent = pick ? `${pick}の写真` : ups.length > 1 ? 'すべての人' : '編集';
+    if (ups.length > 1) $('#album-photo-sum').textContent = pick || 'すべての人';
+    // スマホの ⋯: 名前・日付の変更と消すを、確認と同じダイアログで選ぶ(パソコンは見出しの下のボタン)
+    const more = $('#album-more-m');
+    if (more) more.onclick = async () => {
+      const v = await askChoice(`「${album.title}」`, [{ value: 'rename', label: '名前を変える' }, { value: 'redate', label: '日付を変える' }, { value: 'del', label: 'アルバムを消す', danger: true }]);
+      if (v) $(`#${{ rename: 'rename', redate: 'redate', del: 'del-album' }[v]}`)?.click();
+    };
     $('#dl-album-m').onclick = () => $('#dl-album').click();
     $('#pick-m').onclick = () => $('#pick').click();
     $('#ph-filter')?.addEventListener('click', (e) => { const bt = e.target.closest('button'); if (bt) { albumState.photoUploader = bt.dataset.v || null; paint(); } });
