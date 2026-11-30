@@ -1,0 +1,23 @@
+{
+  "name": "family-os",
+  "version": "1.0.0",
+  "description": "家族の LINE と画面から、家族のタスク・予定・記録を管理する仕組み(Cloudflare Workers + D1)",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "deploy": "sh scripts/deploy.sh"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "type": "commonjs",
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261124.1",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.168.0"
+  },
+  "dependencies": {
+    "postal-mime": "^4.2.1"
+  },
+  "private": true
+}

@@ -1,0 +1,16 @@
+node_modules
+.wrangler
+.dev.vars
+data/
+.admin-token
+# ピヨログから書き出した育児記録の生データ(個人の記録なので入れない)
+piyolog*.json
+piyolog*.txt
+# ステップ離乳食などから書き出した食材の履歴(個人の記録なので入れない)
+stepbaby*.pdf
+stepbaby*.txt
+stepbaby*.json
+# 家族ごとのデプロイの値(本番のドメインなど)。リポジトリに入れない
+.deploy.env
+# Claude Code の手元の設定(端末ごと。秘密が入ることもある)
+.claude/

@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="462" viewBox="0 0 680 462" role="img" font-family="-apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif">
+<title>家族OSの全体の構成</title>
+<style>
+  .bg { fill: #FFFFFF; }
+  .box { fill: #F1EFE8; stroke: #888780; }
+  .wk { fill: #EEEDFE; stroke: #534AB7; }
+  .in { fill: #E1F5EE; stroke: #0F6E56; }
+  .th { font-size: 14px; font-weight: 500; fill: #2C2C2A; }
+  .ts { font-size: 12px; fill: #5F5E5A; }
+  .in-th { font-size: 14px; font-weight: 500; fill: #085041; }
+  .in-ts { font-size: 12px; fill: #0F6E56; }
+  .wk-th { font-size: 14px; font-weight: 500; fill: #3C3489; }
+  .arr { stroke: #888780; stroke-width: 1.5; fill: none; }
+</style>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#888780" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect class="bg" x="0" y="0" width="680" height="462"/>
+
+<rect class="box" x="50" y="40" width="130" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="115" y="58" text-anchor="middle" dominant-baseline="central">画面</text>
+<text class="ts" x="115" y="78" text-anchor="middle" dominant-baseline="central">os.family.example</text>
+<rect class="box" x="200" y="40" width="130" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="265" y="58" text-anchor="middle" dominant-baseline="central">LINE と Grok</text>
+<text class="ts" x="265" y="78" text-anchor="middle" dominant-baseline="central">家庭秘書</text>
+<rect class="box" x="350" y="40" width="130" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="415" y="58" text-anchor="middle" dominant-baseline="central">Claude など</text>
+<text class="ts" x="415" y="78" text-anchor="middle" dominant-baseline="central">個人のトークン</text>
+<rect class="box" x="500" y="40" width="130" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="565" y="58" text-anchor="middle" dominant-baseline="central">家族メール</text>
+<text class="ts" x="565" y="78" text-anchor="middle" dominant-baseline="central">@family.example</text>
+
+<rect class="wk" x="40" y="116" width="600" height="210" rx="20" stroke-width="0.5"/>
+<line x1="115" y1="96" x2="115" y2="148" class="arr" marker-end="url(#arrow)"/>
+<line x1="265" y1="96" x2="265" y2="148" class="arr" marker-end="url(#arrow)"/>
+<line x1="415" y1="96" x2="415" y2="148" class="arr" marker-end="url(#arrow)"/>
+<line x1="565" y1="96" x2="565" y2="148" class="arr" marker-end="url(#arrow)"/>
+
+<rect class="in" x="60" y="150" width="125" height="56" rx="8" stroke-width="0.5"/>
+<text class="in-th" x="122" y="168" text-anchor="middle" dominant-baseline="central">画面の API</text>
+<text class="in-ts" x="122" y="188" text-anchor="middle" dominant-baseline="central">パスキーでログイン</text>
+<rect class="in" x="205" y="150" width="270" height="56" rx="8" stroke-width="0.5"/>
+<text class="in-th" x="340" y="168" text-anchor="middle" dominant-baseline="central">MCP の窓口 /mcp</text>
+<text class="in-ts" x="340" y="188" text-anchor="middle" dominant-baseline="central">話している人の権限で動く</text>
+<rect class="in" x="495" y="150" width="125" height="56" rx="8" stroke-width="0.5"/>
+<text class="in-th" x="557" y="168" text-anchor="middle" dominant-baseline="central">メールの受け口</text>
+<text class="in-ts" x="557" y="188" text-anchor="middle" dominant-baseline="central">転送して分類</text>
+
+<line x1="122" y1="206" x2="122" y2="224" class="arr" marker-end="url(#arrow)"/>
+<line x1="300" y1="206" x2="300" y2="224" class="arr" marker-end="url(#arrow)"/>
+
+<rect class="in" x="60" y="226" width="280" height="56" rx="8" stroke-width="0.5"/>
+<text class="in-th" x="200" y="244" text-anchor="middle" dominant-baseline="central">道具(tools)</text>
+<text class="in-ts" x="200" y="264" text-anchor="middle" dominant-baseline="central">7部門 × 6つの共通機能</text>
+<rect class="in" x="360" y="226" width="125" height="56" rx="8" stroke-width="0.5"/>
+<text class="in-th" x="422" y="244" text-anchor="middle" dominant-baseline="central">定期実行</text>
+<text class="in-ts" x="422" y="264" text-anchor="middle" dominant-baseline="central">予定を取り込む</text>
+<rect class="in" x="505" y="226" width="115" height="56" rx="8" stroke-width="0.5"/>
+<text class="in-th" x="562" y="244" text-anchor="middle" dominant-baseline="central">管理 /admin</text>
+<text class="in-ts" x="562" y="264" text-anchor="middle" dominant-baseline="central">取り込み・発行</text>
+<text class="wk-th" x="60" y="306" dominant-baseline="central">Cloudflare Worker(family-os)</text>
+
+<line x1="130" y1="326" x2="130" y2="364" class="arr" marker-end="url(#arrow)"/>
+<line x1="295" y1="326" x2="295" y2="364" class="arr" marker-end="url(#arrow)"/>
+<line x1="435" y1="326" x2="435" y2="364" class="arr" marker-end="url(#arrow)"/>
+<line x1="575" y1="326" x2="575" y2="364" class="arr" marker-end="url(#arrow)"/>
+
+<rect class="box" x="50" y="366" width="160" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="130" y="384" text-anchor="middle" dominant-baseline="central">D1 family-os</text>
+<text class="ts" x="130" y="404" text-anchor="middle" dominant-baseline="central">家族のデータ</text>
+<rect class="box" x="230" y="366" width="130" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="295" y="384" text-anchor="middle" dominant-baseline="central">R2</text>
+<text class="ts" x="295" y="404" text-anchor="middle" dominant-baseline="central">写真と動画</text>
+<rect class="box" x="380" y="366" width="110" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="435" y="384" text-anchor="middle" dominant-baseline="central">D1 デモ</text>
+<text class="ts" x="435" y="404" text-anchor="middle" dominant-baseline="central">デモの家族</text>
+<rect class="box" x="510" y="366" width="130" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="575" y="384" text-anchor="middle" dominant-baseline="central">外のカレンダー</text>
+<text class="ts" x="575" y="404" text-anchor="middle" dominant-baseline="central">iCal を読む</text>
+</svg>

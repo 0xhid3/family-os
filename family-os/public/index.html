@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ja" data-theme="auto">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#ffffff">
+  <title>家族OS</title>
+  <meta name="apple-mobile-web-app-title" content="家族OS">
+  <!-- アイコンと名前は家族ごとに変えられる(src/brand.ts)。ログイン前は既定のロゴ -->
+  <link rel="icon" href="/brand/icon.png" type="image/png">
+  <link rel="apple-touch-icon" href="/brand/icon.png">
+  <link rel="manifest" href="/brand/manifest.webmanifest" crossorigin="use-credentials">
+  <link rel="stylesheet" href="/app.css">
+  <!-- 表示の色とサイドメニューの開閉を、描く前に当てる(CSP でインラインのスクリプトを使わないよう、別のファイルに) -->
+  <script src="/theme.js"></script>
+</head>
+<body>
+  <header class="fos-topbar">
+    <button class="fos-iconbtn" id="nav-btn" type="button" aria-label="サイドメニューを開閉する" aria-controls="nav" aria-expanded="true">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M9 5v14"/></svg>
+    </button>
+    <a class="fos-brand" href="#/">
+      <img src="/brand/icon.png" alt="" width="24" height="24" id="brand-icon">
+      <span class="fos-brand__name" id="brand-name">家族OS</span>
+      <span class="fos-brand__tag">ベータ版</span>
+    </a>
+    <div class="fos-topbar__spacer"></div>
+    <span class="fos-demo-badge" id="demo-badge" title="ダミーデータを表示しています。変えても本物のデータには影響しません" hidden>デモモード</span>
+    <div class="fos-bell">
+      <button class="fos-iconbtn fos-bell__btn" id="bell-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="bell-panel" aria-label="通知">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 2h-14z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>
+        <span class="fos-bell__count" id="bell-count" hidden></span>
+      </button>
+      <div class="fos-bell__panel" id="bell-panel" role="dialog" aria-label="通知" hidden></div>
+    </div>
+    <button class="fos-iconbtn" id="theme-btn" type="button" aria-label="表示の色を切り替える"></button>
+    <div class="fos-account">
+      <button class="fos-iconbtn fos-account__btn" id="account-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-label="アカウント">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c1.2-3.5 3.8-5 7-5s5.8 1.5 7 5"/></svg>
+      </button>
+      <div class="fos-account__menu" id="account-menu" hidden>
+        <div class="fos-account__name" id="account-name"></div>
+        <button class="fos-account__item" id="avatar-item" type="button">アイコンを変える</button>
+        <a class="fos-account__item" href="#/brand" id="brand-item" hidden>名前とアイコン</a>
+        <a class="fos-account__item" href="#/security">ログインと端末</a>
+        <a class="fos-account__item" href="#/notify">通知とタイムライン</a>
+        <div id="demo-menu" hidden></div>
+        <form method="post" action="/logout"><button class="fos-account__item" type="submit">ログアウト</button></form>
+      </div>
+    </div>
+  </header>
+
+  <nav class="fos-nav" id="nav" aria-label="メニュー">
+    <a class="fos-nav__item" href="#/" data-route="home">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 10.5 12 4.5l7.5 6V19a1 1 0 0 1-1 1h-4v-5.5h-5V20h-4a1 1 0 0 1-1-1z"/></svg><span>ホーム</span>
+    </a>
+    <hr class="fos-nav__rule">
+    <a class="fos-nav__item" href="#/tasks" data-route="tasks">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="4.5" width="15" height="15" rx="2.5"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg><span>タスク</span>
+    </a>
+    <a class="fos-nav__item" href="#/calendar" data-route="calendar">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="5.5" width="15" height="14" rx="2"/><path d="M4.5 10h15M9 3.5v4M15 3.5v4"/></svg><span>カレンダー</span>
+    </a>
+    <a class="fos-nav__item" href="#/baby" data-route="baby">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="11" r="6.5"/><path d="M9.5 10.5h.01M14.5 10.5h.01M10 13.5c1.2.9 2.8.9 4 0M12 4.5c-.8-1-.2-2 .8-2"/><path d="M8 18.5 7 21M16 18.5l1 2.5"/></svg><span>育児記録</span>
+    </a>
+    <a class="fos-nav__item" href="#/albums" data-route="albums">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="m4 17 5-4.5 4 3.5 3-2.5 4 3.5"/></svg><span>アルバム</span>
+    </a>
+    <hr class="fos-nav__rule">
+    <div id="nav-depts"></div>
+    <hr class="fos-nav__rule">
+    <a class="fos-nav__item" href="#/mail" data-route="mail" data-parent-only>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="m4 7 8 6 8-6"/></svg><span>メール</span>
+    </a>
+    <a class="fos-nav__item" href="#/meetings" data-route="meetings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5h14v10H9.5L5 19.5z"/></svg><span>家族会議</span>
+    </a>
+    <a class="fos-nav__item" href="#/documents" data-route="documents" data-parent-only>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h7l4 4v13H7z"/><path d="M14 3.5v4h4"/></svg><span>書類</span>
+    </a>
+    <a class="fos-nav__item" href="#/requests" data-route="requests">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12h11M11.5 7.5 16 12l-4.5 4.5M19.5 5v14"/></svg><span>申請</span>
+    </a>
+    <a class="fos-nav__item" href="#/rules" data-route="rules">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 4.5h10a3 3 0 0 1 3 3v12h-10a3 3 0 0 1-3-3z"/><path d="M5.5 16.5a3 3 0 0 1 3-3h10"/></svg><span>ルールブック</span>
+    </a>
+    <hr class="fos-nav__rule" data-parent-only>
+    <a class="fos-nav__item" href="#/family" data-route="family" data-parent-only>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.5" r="3"/><path d="M3.5 19c.8-3 2.8-4.5 5.5-4.5s4.7 1.5 5.5 4.5M16 11a2.5 2.5 0 1 0 0-5M17 14.5c2 .3 3.2 1.8 3.8 4.5"/></svg><span>家族</span>
+    </a>
+    <a class="fos-nav__item" href="#/context" data-route="context" data-parent-only>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5a5.5 5.5 0 0 0-3 10.1V17h6v-2.4a5.5 5.5 0 0 0-3-10.1zM9.5 20h5"/></svg><span>コンテキスト</span>
+    </a>
+    <a class="fos-nav__item" href="#/calendars" data-route="calendars" data-admin-only>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="5.5" width="15" height="14" rx="2"/><path d="M4.5 10h15M9 3.5v4M15 3.5v4M9.5 14.5l2 2 3.5-4"/></svg><span>カレンダー連携</span>
+    </a>
+    <a class="fos-nav__item" href="#/routines" data-route="routines" data-parent-only>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/><path d="M12 8.5V12l2.5 1.5"/></svg><span>ルーティン</span>
+    </a>
+    <a class="fos-nav__item" href="#/feedback" data-route="feedback">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5h14v10H10l-4 3.5v-3.5H5z"/><path d="M12 8v3.5M12 13.5v.01"/></svg><span>改善リクエスト</span>
+    </a>
+  </nav>
+  <div class="fos-scrim" id="scrim" hidden></div>
+
+  <main class="fos-main" id="main" tabindex="-1">
+    <!-- 画面の中身が来るまでの形(app.js の skel('page') と同じ)。文字だけの「読み込み中」から中身に跳ねないように -->
+    <div class="fos-skel fos-skel--page" role="status" aria-label="読み込んでいます"><span class="fos-sk" style="width:9%;height:11px"></span><span class="fos-sk" style="width:34%;height:28px"></span><span class="fos-sk" style="width:48%;height:13px"></span></div>
+    <section class="fos-card fos-card--pad"><div class="fos-skel" aria-hidden="true"><div class="fos-skel__row"><span class="fos-sk is-round" style="width:32px;height:32px"></span><div class="fos-skel__col"><span class="fos-sk" style="width:92%;height:12px"></span><span class="fos-sk" style="width:38%;height:10px"></span></div></div><div class="fos-skel__row"><span class="fos-sk is-round" style="width:32px;height:32px"></span><div class="fos-skel__col"><span class="fos-sk" style="width:74%;height:12px"></span><span class="fos-sk" style="width:38%;height:10px"></span></div></div><div class="fos-skel__row"><span class="fos-sk is-round" style="width:32px;height:32px"></span><div class="fos-skel__col"><span class="fos-sk" style="width:84%;height:12px"></span><span class="fos-sk" style="width:38%;height:10px"></span></div></div></div></section>
+  </main>
+
+  <div class="fos-toast" id="toast" role="status" aria-live="polite" hidden></div>
+  <script src="/growth-ref.js" defer></script>
+  <script src="/app.js" defer></script>
+</body>
+</html>

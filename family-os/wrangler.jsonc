@@ -1,0 +1,34 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "family-os",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "observability": { "enabled": true },
+  // アルバムの写真・動画(非公開。ログインした家族にだけ Worker 経由で配る)
+  "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "family-os-photos" }],
+  // 家族会議の録音の文字起こし(Whisper。src/minutes-audio.ts)
+  "ai": { "binding": "AI" },
+  // 画面のファイル。合うファイルがないパス(/api・/login・/mcp・/webhook・/admin)は Worker が受ける
+  "assets": { "directory": "./public", "binding": "ASSETS" },
+  // メールを送る(送り・お迎えの招待を、担当の会社のカレンダーへ。src/school-run.ts)。
+  // 宛先はここに書かない。Cloudflare の Email Routing で「確認済み」にした宛先にだけ送れる。送り手は Worker の変数 MAIL_FROM
+  "send_email": [{ "name": "MAILER" }],
+  // D1 は名前で引く(database_id はアカウントごとの値なので書かない)。デプロイのたびに、いま Worker に付いている同じ名前の DB を使い続ける
+  "d1_databases": [
+    { "binding": "DB", "database_name": "family-os", "migrations_dir": "migrations" },
+    // デモモードのダミーデータ(src/demo.ts)。表は Worker が本物の DB の形を写して作るので、migrations の適用は要らない
+    { "binding": "DEMO_DB", "database_name": "family-os-demo" }
+  ],
+  // 毎朝7:00(日本時間)= 22:00 UTC の朝の通知 / 3時間ごとの外のカレンダーの読み込み / 10分ごとのリマインド
+  "triggers": { "crons": ["0 22 * * *", "0 */3 * * *", "*/10 * * * *"] },
+  // 家族ごとの値(本番のドメイン・画面の URL)はリポジトリに置かない(コードとデータの分離)。
+  //   本番のドメイン: .deploy.env(リポジトリに入れない)の FAMILY_OS_DOMAIN を、npm run deploy が --domain で渡す
+  //   画面の URL(APP_URL。ログインのリンク・パスキー・LINE のボタンに使う): Cloudflare の Worker の変数(ダッシュボード)か wrangler secret put APP_URL
+  // ダッシュボードで足した変数を、デプロイで消さない
+  "keep_vars": true,
+  // workers.dev の URL も止めない(Grok の MCP の設定や、今までのリンクがこちらを使っている)
+  "workers_dev": true
+  // 秘密情報は wrangler secret put で入れる:
+  //   LINE_CHANNEL_ACCESS_TOKEN(朝のまとめを LINE のグループに送るとき) / ADMIN_TOKEN
+  //   VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY(Web Push の鍵。scripts/vapid-keys.mjs で作る。なければベルに出すだけ)
+}
