@@ -8,6 +8,7 @@
 //   コメント・いいねは、投稿した人などに知らせる(notifyThreadComment・notifyThreadLike。タスクのコメントは add_task_comment が知らせる)
 import type { Env, Member } from './types';
 import { notifySafe } from './notify';
+import { feedItemVisible } from './web';
 
 type Row = { type: string; id: number; d1?: unknown; d2?: unknown; th?: string; cc?: number; lc?: { by: string | null; body: string; at?: string } | null; lr?: { by: string | null; body: string; at?: string }[]; lk?: number; liked?: number };
 
@@ -159,23 +160,25 @@ export async function notifyThreadLike(env: Env, me: Member, th: string): Promis
   } catch (e) { console.error('notifyThreadLike', e); }
 }
 
-function parseThread(me: Member, th: unknown): string | null {
+async function parseThread(env: Env, me: Member, th: unknown): Promise<string | null> {
   const s = String(th ?? '');
   if (/^(task|insight|photo):\d{1,12}$/.test(s)) return s;
-  return parseFeedThread(me, s) ? s : null;
+  return (await parseFeedThread(env, me, s)) ? s : null;
 }
 
-function parseFeedThread(me: Member, th: unknown): { type: string; id: number } | null {
+// コメント欄(th)を読む。子には、タイムラインで見せない投稿(家計・親向け・ほかの人の申請など)のコメント欄は開かない
+async function parseFeedThread(env: Env, me: Member, th: unknown): Promise<{ type: string; id: number } | null> {
   const m = String(th ?? '').match(/^feed:([a-z_]{1,40}):(\d{1,12})$/);
   if (!m) return null;
   if (me.role !== 'parent' && PARENT_ONLY.has(m[1])) return null;
+  if (!(await feedItemVisible(env, me, m[1], Number(m[2])))) return null;
   return { type: m[1], id: Number(m[2]) };
 }
 
 export async function handleFeedApi(req: Request, env: Env, me: Member, path: string): Promise<Response | null> {
   const bad = (msg: string, status = 400) => Response.json({ error: msg }, { status });
   if (path === '/api/feed/comments' && req.method === 'GET') {
-    const t = parseFeedThread(me, new URL(req.url).searchParams.get('th'));
+    const t = await parseFeedThread(env, me, new URL(req.url).searchParams.get('th'));
     if (!t) return bad('コメント欄が見つかりません', 404);
     const rows = (await env.DB.prepare(
       `SELECT c.id, c.body, c.created_at, m.name AS by FROM feed_comments c LEFT JOIN members m ON m.id = c.member_id WHERE c.item_type = ? AND c.item_id = ? ORDER BY c.id`,
@@ -184,7 +187,7 @@ export async function handleFeedApi(req: Request, env: Env, me: Member, path: st
   }
   if (path === '/api/feed/comments' && req.method === 'POST') {
     const b = (await req.json().catch(() => ({}))) as { th?: string; body?: string };
-    const t = parseFeedThread(me, b.th);
+    const t = await parseFeedThread(env, me, b.th);
     if (!t) return bad('コメント欄が見つかりません', 404);
     const body = String(b.body ?? '').trim().slice(0, 4000);
     if (!body) return bad('コメントを入れてください');
@@ -195,7 +198,7 @@ export async function handleFeedApi(req: Request, env: Env, me: Member, path: st
   }
   if (path === '/api/feed/like' && req.method === 'POST') {
     const b = (await req.json().catch(() => ({}))) as { th?: string };
-    const th = parseThread(me, b.th);
+    const th = await parseThread(env, me, b.th);
     if (!th) return bad('投稿が見つかりません', 404);
     let liked: boolean, likes: number;
     if (th.startsWith('photo:')) {

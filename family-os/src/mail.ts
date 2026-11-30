@@ -25,18 +25,18 @@ export async function handleEmail(message: ForwardableEmailMessage, env: Env): P
 
   // 2. 読む
   const email = await PostalMime.parse(message.raw);
+  const fromAddress = (email.from?.address || message.from || '').toLowerCase();
+  // 差出人を偽ったメールに、カード会社などのルール(部門・サービス名・家計の取引)を当てない。
+  // 受け取ったサーバーの判定(Authentication-Results)で DMARC か SPF・DKIM が失敗していたら、差出人を信じない
+  const auth = senderAuth(email.headers ?? []);
   // 送り・お迎えの招待への返事(承諾など)は、返事を記録するだけにして家族メールには入れない(src/school-run.ts)
   for (const a of email.attachments ?? []) {
     if (!/text\/calendar/i.test(a.mimeType ?? '')) continue;
     const ics = typeof a.content === 'string' ? a.content : new TextDecoder().decode(a.content as ArrayBuffer);
-    if (await handleInviteReply(env, ics)) return;
+    if (await handleInviteReply(env, ics, { from: fromAddress, auth })) return;
   }
-  const fromAddress = (email.from?.address || message.from || '').toLowerCase();
   const text = (email.text || htmlToText(email.html || '')).slice(0, MAX_BODY);
   const subject = (email.subject || '').slice(0, 500);
-  // 差出人を偽ったメールに、カード会社などのルール(部門・サービス名・家計の取引)を当てない。
-  // 受け取ったサーバーの判定(Authentication-Results)で DMARC か SPF・DKIM が失敗していたら、差出人を信じない
-  const auth = senderAuth(email.headers ?? []);
   if (auth !== 'pass') console.log('mail auth', auth, fromAddress.split('@')[1] ?? '');
   const rule = auth === 'fail' ? null : await matchRule(env, fromAddress);
 

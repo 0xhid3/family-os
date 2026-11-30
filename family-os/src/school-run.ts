@@ -223,13 +223,18 @@ export async function syncRunInvites(env: Env): Promise<{ sent: number; cancelle
 }
 
 // 返事(METHOD:REPLY)のメールを受けたら、相手の返事を記録する。招待への返事なら true(家族メールには入れない)
-export async function handleInviteReply(env: Env, ics: string): Promise<boolean> {
+// 返事は、招待した宛先(ATTENDEE)本人から届いたものだけを記録する(差出人が違う・差出人の判定が失敗したものは、記録せずに捨てる)
+export async function handleInviteReply(env: Env, ics: string, sender: { from: string; auth: 'pass' | 'fail' | 'unknown' }): Promise<boolean> {
   if (!/METHOD:REPLY/i.test(ics)) return false;
   const uid = /UID:school-run-(\d+)@/i.exec(ics.replace(/\r?\n[ \t]/g, ''));
   if (!uid) return false;
   const unfolded = ics.replace(/\r?\n[ \t]/g, '');
   const att = /ATTENDEE[^:\n]*PARTSTAT=([A-Z-]+)[^:\n]*:mailto:([^\s\r\n]+)/i.exec(unfolded);
-  if (att) await env.DB.prepare(`UPDATE event_invites SET response = ? WHERE event_id = ? AND email = ?`).bind(att[1].toUpperCase(), +uid[1], att[2].toLowerCase()).run();
+  if (att && sender.auth !== 'fail' && att[2].toLowerCase() === sender.from.toLowerCase()) {
+    await env.DB.prepare(`UPDATE event_invites SET response = ? WHERE event_id = ? AND email = ?`).bind(att[1].toUpperCase(), +uid[1], att[2].toLowerCase()).run();
+  } else if (att) {
+    console.log('invite reply ignored', sender.auth, (sender.from.split('@')[1] ?? ''));
+  }
   return true;
 }
 

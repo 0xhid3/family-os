@@ -425,8 +425,15 @@ async function viewSecurity(main) {
   main.innerHTML = `${pageHead('ログインと端末', 'パスキーを登録した端末は、ログインの画面から Face ID・Touch ID・指紋などで入れます')}
     <div id="lr-notice"></div>
     <section class="fos-card fos-card--pad" id="pk-box"></section>
-    <section class="fos-card fos-card--pad" id="line-box" hidden></section>`;
+    <section class="fos-card fos-card--pad" id="line-box" hidden></section>
+    <section class="fos-card fos-card--pad"><div class="fos-cardhead"><h2 class="fos-h3">すべての端末からログアウト</h2></div>
+      <p class="fos-muted">端末をなくしたときや、ほかの人に触られたかもしれないときに使います。この端末も含めて、ログインしているすべての端末から締め出します。パスキーはそのまま残るので、自分の端末からはまた入れます(なくした端末のパスキーは、上の一覧から消してください)。</p>
+      <form method="post" action="/logout?all=1" id="logout-all"><button class="fos-btn" type="submit">すべての端末からログアウト</button></form></section>`;
   const box = $('#pk-box');
+  $('#logout-all').onsubmit = async (e) => {
+    e.preventDefault();
+    if (await askConfirm('すべての端末からログアウトします。この端末も、もう一度ログインが要ります。よろしいですか？', 'ログアウトする')) e.target.submit();
+  };
   // LINE ログイン(登録と入り直しだけ。src/line-login.ts)
   fetch('/auth/line/status', { credentials: 'same-origin' }).then((r) => r.json()).then((st) => {
     if (!st.enabled) return;
