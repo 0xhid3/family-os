@@ -107,6 +107,8 @@ export async function runMorning(env: Env): Promise<{ made: number }> {
   const today = todayJST();
   const members = (await env.DB.prepare(`SELECT * FROM members WHERE status = 'active'`).all<Member>()).results;
   let made = 0;
+  // 月のはじめは、前の月のアルバムのふりかえりも届ける
+  if (today.endsWith('-01')) made += await albumMonthRecap(env, today, members.map((m) => m.id)).catch((e) => { console.error('album recap failed', e); return 0; });
   for (const m of members) {
     try {
       const parts = await digestParts(env, m, today);
@@ -120,6 +122,30 @@ export async function runMorning(env: Env): Promise<{ made: number }> {
     }
   }
   return { made };
+}
+
+// 前の月に残した写真・動画の数と、いちばんいいねが多かった写真を知らせる(撮影日で数える。撮影日がなければ上げた日)
+export async function albumMonthRecap(env: Env, today: string, memberIds: number[]): Promise<number> {
+  const [y, m] = today.split('-').map(Number);
+  const prev = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+  const when = `substr(coalesce(p.taken_at, datetime(p.created_at, '+9 hours')), 1, 7)`;
+  const c = await env.DB.prepare(
+    `SELECT sum(p.kind = 'image') AS images, sum(p.kind = 'video') AS videos, count(DISTINCT p.album_id) AS albums FROM photos p WHERE p.status = 'ready' AND ${when} = ?`,
+  ).bind(prev).first<{ images: number | null; videos: number | null; albums: number }>();
+  const images = c?.images ?? 0, videos = c?.videos ?? 0;
+  if (!images && !videos) return 0;
+  const top = await env.DB.prepare(
+    `SELECT p.id, p.album_id, a.title, (SELECT count(*) FROM photo_likes l WHERE l.photo_id = p.id) AS likes
+     FROM photos p JOIN albums a ON a.id = p.album_id WHERE p.status = 'ready' AND ${when} = ? ORDER BY likes DESC, p.id DESC LIMIT 1`,
+  ).bind(prev).first<{ id: number; album_id: number; title: string; likes: number }>();
+  const mo = Number(prev.slice(5));
+  const counts = [images ? `写真${images}枚` : '', videos ? `動画${videos}本` : ''].filter(Boolean).join('・');
+  const best = top && top.likes > 0 ? `いちばんいいねが多かったのは「${top.title}」の写真(♥${top.likes})です。` : top ? `「${top.title}」などに残っています。` : '';
+  return notify(env, memberIds, {
+    kind: 'album_month', title: `${mo}月のアルバムのふりかえり`,
+    body: `${mo}月は${counts}を残しました(アルバム${c?.albums ?? 0}冊)。${best}`,
+    url: top ? `#/albums/${top.album_id}/${top.id}` : '#/albums', key: `album_month:${prev}`,
+  });
 }
 
 // ───────── 時刻を決めたリマインド ─────────

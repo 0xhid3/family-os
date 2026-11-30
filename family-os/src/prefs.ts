@@ -17,6 +17,7 @@ export const NOTIFY_KINDS: { kind: string; label: string; note: string; def: Not
   { kind: 'like', label: 'いいね', note: '自分が作った予定・記録・写真などに家族がいいねしたとき', def: 'push' },
   { kind: 'baby_rhythm', label: 'お昼寝・寝かしつけの時間帯', note: '育児記録のいつもの流れから、お昼寝や寝かしつけの時間帯に入るころ(保育園の時間中、今日もう寝た記録があるとき、丸1日記録がないときは届きません)', def: 'push', parentOnly: true },
   { kind: 'event_assigned', label: '予定に入れられた', note: 'ほかの人が予定の参加者や送迎の担当にしたとき', def: 'off' },
+  { kind: 'album_month', label: 'アルバムのふりかえり', note: '月のはじめに、前の月に残した写真・動画をまとめて', def: 'push' },
   { kind: 'insight', label: '新しい提案', note: '家庭秘書の調べ物・提案が届いたとき', def: 'off' },
   { kind: 'request_decided', label: '申請の結果', note: '自分の申請が承認・却下されたとき', def: 'push' },
   { kind: 'request', label: '申請', note: '家族が申請を出したとき', def: 'push', parentOnly: true },

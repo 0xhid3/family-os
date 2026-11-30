@@ -1978,3 +1978,12 @@ section.fos-card:not(.fos-card--pad) > .fos-skel, .fos-feed .fos-skel--feed { pa
 .fos-form .fos-dismiss__opt input[type="radio"] { flex: 0 0 18px; width: 18px; height: 18px; min-height: 0; margin: 2px 0 0; padding: 0; }
 .fos-dismiss__opt span { display: grid; gap: 1px; flex: 1; min-width: 0; font-size: 14px; line-height: 1.45; }
 .fos-dismiss__opt small { color: var(--text2, #6e6e73); font-size: 12px; }
+
+/* アルバム: 撮ったときの年齢・見た人・新着・1年前の今日 */
+.fos-griddate__ages { margin-left: 8px; font-weight: 500; color: var(--text2); }
+.fos-albumhead__ages { margin-top: 2px; }
+.fos-albumhead__viewers { margin-top: 4px; font-size: 12px; }
+.fos-viewer__ages { display: block; margin-top: 2px; opacity: 0.85; }
+.fos-albumcard__new { display: inline-block; margin-right: 6px; padding: 1px 6px; border-radius: 6px; background: var(--link); color: #fff; font-size: 11px; font-weight: 700; vertical-align: 1px; }
+.fos-memories__grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 10px 0 8px; }
+.fos-memories__grid .fos-tile { aspect-ratio: 1; }
