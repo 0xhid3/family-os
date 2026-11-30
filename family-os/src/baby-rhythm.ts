@@ -136,7 +136,7 @@ async function loadEvents(env: Env, kidId: number, from: string, to: string): Pr
 // 直近の記録に振られすぎないよう、「その日の時点で出した見立て」を直近14日ぶん平均する(移動平均)。
 // 1日ぶん記録がいつもと違っても、見立てへの効きは14分の1ずつになり、ずれが続けばだんだん寄っていく
 const SMOOTH = 14;
-export const LOOKBACK = DAYS_BACK + SMOOTH;   // 移動平均に要る記録の日数
+export const LOOKBACK = DAYS_BACK + SMOOTH + 1;   // 移動平均に要る記録の日数(時間帯を出すか決めるのに、もう1日前の見立ても使う)
 
 type Snap = {
   days: string[]; wake: Win | null; bed: Win | null;
@@ -211,15 +211,39 @@ function meanWin(ws: Win[]): Win {
   return { from: f('from'), to: f('to'), lo: f('lo'), hi: f('hi'), mid: f('mid'), days: Math.round(f('days')), share: f('share'), kinds };
 }
 // 日ごとに見つかった時間帯(お昼寝・お腹すく頃)を、真ん中の時刻が1時間以内のもの同士でまとめる。
-// 半分以上の日で見つかったものだけ残す(1〜2日だけ出た山・消えた山に振られない)
-function groupWins<T extends Win>(lists: T[][], need: number): T[][] {
-  const gs: { mid: number; items: T[]; snaps: Set<number> }[] = [];
-  lists.forEach((ws, i) => ws.forEach((w) => {
-    const g = gs.filter((x) => !x.snaps.has(i) && Math.abs(x.mid - w.mid) <= 60).sort((x, y) => Math.abs(x.mid - w.mid) - Math.abs(y.mid - w.mid))[0];
-    if (g) { g.items.push(w); g.snaps.add(i); g.mid = avg(g.items.map((x) => x.mid)); }
-    else gs.push({ mid: w.mid, items: [w], snaps: new Set([i]) });
+// lists[k] は k 日前の朝の見立て(なければ null)。今日の見立ては 0〜SMOOTH-1、昨日の見立ては 1〜SMOOTH の日で数える。
+// 出たり消えたりしないよう、残すかどうかに幅を持たせる(ヒステリシス):
+//   今日の割合が6割以上なら残す。3.5割より少なければ出さない。そのあいだは、昨日も出ていた(5割以上)ときだけ残す
+const KEEP = 0.6, DROP = 0.35, SHOWN = 0.5;
+function groupWins<T extends Win>(lists: (T[] | null)[]): T[][] {
+  const gs: { mid: number; items: { k: number; w: T }[] }[] = [];
+  lists.forEach((ws, k) => (ws ?? []).forEach((w) => {
+    const g = gs.filter((x) => !x.items.some((y) => y.k === k) && Math.abs(x.mid - w.mid) <= 60).sort((x, y) => Math.abs(x.mid - w.mid) - Math.abs(y.mid - w.mid))[0];
+    if (g) { g.items.push({ k, w }); g.mid = avg(g.items.map((x) => x.w.mid)); }
+    else gs.push({ mid: w.mid, items: [{ k, w }] });
   }));
-  return gs.filter((g) => g.items.length >= need).sort((x, y) => x.mid - y.mid).map((g) => g.items);
+  const days = (from: number, to: number) => lists.slice(from, to).filter(Boolean).length || 1;
+  const nToday = days(0, SMOOTH), nYesterday = days(1, SMOOTH + 1);
+  return gs.filter((g) => {
+    const today = g.items.filter((x) => x.k < SMOOTH).length / nToday;
+    const yesterday = g.items.filter((x) => x.k >= 1).length / nYesterday;
+    return today >= KEEP || (today >= DROP && yesterday >= SHOWN);
+  }).map((g) => g.items.filter((x) => x.k < SMOOTH).map((x) => x.w)).filter((ws) => ws.length).sort((x, y) => avg(x.map((w) => w.mid)) - avg(y.map((w) => w.mid)));
+}
+
+function mergeTouching(ws: Win[]): Win[] {
+  const out: Win[] = [];
+  for (const w of [...ws].sort((x, y) => x.from - y.from)) {
+    const p = out[out.length - 1];
+    if (p && w.from <= p.to + 15) {
+      const kinds: Record<string, number> = { ...p.kinds };
+      for (const [k, n] of Object.entries(w.kinds)) kinds[k] = (kinds[k] ?? 0) + n;
+      const days = p.days + w.days;
+      out[out.length - 1] = { from: p.from, to: Math.max(p.to, w.to), lo: Math.min(p.lo, w.lo), hi: Math.max(p.hi, w.hi),
+        mid: r5((p.mid * p.days + w.mid * w.days) / days), days: Math.max(p.days, w.days), share: Math.max(p.share, w.share), kinds };
+    } else out.push(w);
+  }
+  return out;
 }
 
 export async function rhythmOf(env: Env, kidId: number, today = todayJST(), events?: Ev[]): Promise<Rhythm | null> {
@@ -227,22 +251,23 @@ export async function rhythmOf(env: Env, kidId: number, today = todayJST(), even
   const byDay = new Map<string, Ev[]>();
   for (const e of evs) { const d = e.at.slice(0, 10); (byDay.get(d) ?? byDay.set(d, []).get(d)!).push(e); }
   const type = dayTypeOf(today);
-  // 今日と、その前の13日の朝の時点での見立て
-  const snaps: Snap[] = [];
-  for (let k = 0; k < SMOOTH; k++) { const s = snapshot(byDay, addDays(today, -k), type); if (s) snaps.push(s); }
+  // 今日と、その前の13日の朝の時点での見立て(時間帯を出すか決めるのに、もう1日前の見立ても使う)
+  const all15 = Array.from({ length: SMOOTH + 1 }, (_, k) => snapshot(byDay, addDays(today, -k), type));
+  const snaps = all15.slice(0, SMOOTH).filter((s): s is Snap => !!s);
   if (!snaps.length) return null;
   const need = Math.ceil(snaps.length / 2);
   const one = (ws: (Win | null)[]) => { const xs = ws.filter((w): w is Win => !!w); return xs.length >= need ? rounded(meanWin(xs)) : null; };
   const nums = (xs: (number | null)[]) => { const v = xs.filter((x): x is number => x != null); return v.length >= need ? r5(avg(v)) : null; };
 
-  const napWins = groupWins(snaps.map((s) => s.naps), need).slice(0, 4)
+  const napWins = groupWins(all15.map((s) => s?.naps ?? null)).slice(0, 4)
     .map((g) => ({ ...rounded(meanWin(g)), len: nums(g.map((w) => w.len)) }));
   const halves = new Set(napWins.map((w) => (w.mid < 12 * 60 ? 'am' : 'pm')));
   const naps = napWins.map((w, i) => ({
     ...w,
     label: napWins.length === 1 ? 'お昼寝' : halves.size === napWins.length ? `${w.mid < 12 * 60 ? '午前' : '午後'}のお昼寝` : `${i + 1}回目のお昼寝`,
   }));
-  const eats = groupWins(snaps.map((s) => s.eats), need).map((g) => { const w = rounded(meanWin(g)); return { ...w, label: eatLabel(w) }; });
+  // 重なる・15分以内に続く時間帯は1つにまとめる(同じ食事が 12:15〜12:45 と 12:45〜13:30 のように割れて出ないように)
+  const eats = mergeTouching(groupWins(all15.map((s) => s?.eats ?? null)).map((g) => rounded(meanWin(g)))).map((w) => ({ ...w, label: eatLabel(w) }));
 
   const all = [...new Set(snaps.flatMap((s) => s.days))].sort();
   return {
