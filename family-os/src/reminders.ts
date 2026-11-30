@@ -154,7 +154,8 @@ export async function buildBrief(env: Env, today: string, viewer: Member | null)
     const requests = (await env.DB.prepare(
       `SELECT r.title, r.amount, x.name FROM requests r JOIN members x ON x.id = r.requester_id WHERE r.status = 'pending' ${viewer ? 'AND r.requester_id <> ?' : ''} ORDER BY r.id`,
     ).bind(...(viewer ? [viewer.id] : [])).all<{ title: string; amount: number | null; name: string }>()).results;
-    for (const r of requests) notes.push({ label: `承認待ちの申請 · ${r.name}`, text: r.title + (r.amount ? `(${yen(r.amount)})` : '') });
+    // 家族のグループ(viewer なし)には金額を出さない(グループには子や親族がいることもあるため)
+    for (const r of requests) notes.push({ label: `承認待ちの申請 · ${r.name}`, text: r.title + (r.amount && viewer ? `(${yen(r.amount)})` : '') });
     // 担当が決まっていない送り・お迎え(この先1週間)
     const runs = (await env.DB.prepare(
       `SELECT title, starts_at FROM events WHERE kind IN ('dropoff', 'pickup') AND driver_id IS NULL AND substr(starts_at, 1, 10) BETWEEN ? AND ? ORDER BY starts_at LIMIT 10`,
@@ -191,7 +192,10 @@ export async function buildBrief(env: Env, today: string, viewer: Member | null)
     try {
       const costs = await financeHandlers.finance_costs({ env, me: asParent }, {}) as { total: number; breakdown: { category: string; spent: number; avg3: number; diff: number }[] } | undefined;
       const unconfirmed = (await env.DB.prepare(`SELECT count(*) AS n FROM fin_transactions WHERE status = 'unconfirmed'`).first<{ n: number }>())?.n ?? 0;
-      if (costs) {
+      if (costs && !viewer) {
+        // 家族のグループには、金額を出さず、確認待ちの数だけ(グループには子や親族がいることもあるため)
+        c.metrics.push({ label: '確認待ち', value: `${unconfirmed}件`, alert: unconfirmed > 0 });
+      } else if (costs) {
         // 月の途中なので、3か月平均とは比べない(月末まで足りない分だけ少なく見える)
         c.metrics.push({ label: '今月の支出', value: costs.total >= 10000 ? `${(costs.total / 10000).toFixed(1)}万円` : yen(costs.total) }, { label: '確認待ち', value: `${unconfirmed}件`, alert: unconfirmed > 0 });
         c.items.push(...costs.breakdown.filter((x) => x.spent > 0).slice(0, 4).map((x) => ({ label: `${x.category}(今月)`, text: yen(x.spent) })));

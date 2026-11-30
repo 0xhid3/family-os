@@ -67,6 +67,8 @@ export async function handleLogin(req: Request, env: Env, code: string): Promise
   const used = await env.DB.prepare(`UPDATE login_links SET used_at = ? WHERE code_hash = ? AND used_at IS NULL`)
     .bind(new Date().toISOString(), found.hash).run();
   if (!used.meta.changes) return page('リンクが使えません', '<p>このリンクはすでに使われています。</p>', 410);
+  // 使ったリンク(ログインのコード入り)を、通知の表に残さない
+  await env.DB.prepare(`UPDATE notifications SET url = '#/' WHERE member_id = ? AND kind = 'login_link'`).bind(found.member.id).run();
 
   return new Response(null, { status: 303, headers: { location: '/', 'set-cookie': await startSession(env, found.member.id) } });
 }
@@ -96,9 +98,21 @@ function crossSite(req: Request): boolean {
   return req.headers.get('sec-fetch-site') === 'cross-site';
 }
 
+// ログアウト。?all=1 なら、その人のすべての端末からログアウトする(なくした端末・人に触られた端末を締め出す)
 export async function handleLogout(req: Request, env: Env): Promise<Response> {
   if (crossSite(req)) return new Response('forbidden', { status: 403 });
   const sid = readCookie(req, COOKIE);
+  const all = new URL(req.url).searchParams.get('all') === '1';
+  if (sid && all) {
+    const me = await sessionMember(env, req);
+    if (me) {
+      await env.DB.batch([
+        env.DB.prepare(`DELETE FROM sessions WHERE member_id = ?`).bind(me.id),
+        env.DB.prepare(`DELETE FROM line_grants WHERE member_id = ?`).bind(me.id),
+      ]);
+      await notify(env, [me.id], { kind: 'security', title: 'すべての端末からログアウトしました', body: 'もう一度入るときは、パスキーでログインしてください', url: '#/security', key: `logout_all:${me.id}:${Date.now()}` }).catch(() => 0);
+    }
+  }
   if (sid) await env.DB.prepare(`DELETE FROM sessions WHERE id_hash = ?`).bind(await hashToken(sid)).run();
   const headers = new Headers({ location: '/' });
   headers.append('set-cookie', `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`);
@@ -136,10 +150,12 @@ export async function handleApi(req: Request, realEnv: Env, path: string, exec?:
   const realMe = await sessionMember(realEnv, req);
   if (!realMe) return Response.json({ error: 'ログインしていません' }, { status: 401 });
 
-  // 書き込みは同じオリジンからだけ受ける
+  // 書き込みは同じオリジンからだけ受ける(Origin がないときは、ブラウザの Sec-Fetch-Site で、よそのサイトからでないことを確かめる)
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     const origin = req.headers.get('origin');
     if (origin && origin !== new URL(req.url).origin) return Response.json({ error: 'forbidden' }, { status: 403 });
+    const site = req.headers.get('sec-fetch-site');
+    if (!origin && site && site !== 'same-origin' && site !== 'none') return Response.json({ error: 'forbidden' }, { status: 403 });
   }
 
   // 家族OSの名前とアイコンは、デモの中でも本物のものを使う(src/brand.ts)
@@ -370,6 +386,30 @@ const TIMELINE_PARTS: Record<string, string[]> = {
   ],
 };
 
+// 子に見せない投稿(家計の部門・親向けの提案と贈り物・ほかの人の申請)。タイムラインと、コメント・いいね(src/feed.ts)で同じ決まりを使う
+function childWhere(me: Member): { where: string[]; binds: unknown[] } {
+  return {
+    where: [
+      `(dept IS NULL OR dept <> 'finance')`,
+      `(type NOT IN ('insight_posted', 'insight_commented', 'gift_logged') OR d4 <> 'parents')`,
+      // 申請は、子には自分が出したものだけ(d5 = 申請した人の id)
+      `(type NOT IN ('request_added', 'request_decided') OR d5 = ?)`,
+    ],
+    binds: [me.id],
+  };
+}
+
+// その投稿を、この人がタイムラインで見られるか(親はすべて。子は childWhere の決まりで、メールと書類は見られない)
+export async function feedItemVisible(env: Env, me: Member, type: string, id: number): Promise<boolean> {
+  if (me.role === 'parent') return true;
+  const c = childWhere(me);
+  const parts = Object.entries(TIMELINE_PARTS).filter(([g]) => g !== 'documents' && g !== 'mail').flatMap(([, ps]) => ps);
+  const res = await env.DB.batch(parts.map((p) => env.DB.prepare(
+    `SELECT 1 FROM (${p}) WHERE type = ? AND id = ? AND ${c.where.join(' AND ')} LIMIT 1`,
+  ).bind(type, id, ...c.binds)));
+  return res.some((r) => r.results.length > 0);
+}
+
 async function timeline(env: Env, me: Member, kind: string, before: string | null) {
   // 「すべて」には、本人が外したタブを出さない(タブを選べば見られる。src/prefs.ts)
   const hidden = kind === 'all' ? await hiddenFeedGroups(env, me.id) : new Set<string>();
@@ -380,12 +420,7 @@ async function timeline(env: Env, me: Member, kind: string, before: string | nul
   if (!parts.length) return { items: [], next: null };
   const where: string[] = [];
   const binds: unknown[] = [];
-  if (me.role !== 'parent') {
-    where.push(`(dept IS NULL OR dept <> 'finance')`);
-    where.push(`(type NOT IN ('insight_posted', 'insight_commented', 'gift_logged') OR d4 <> 'parents')`);
-    // 申請は、子には自分が出したものだけ(d5 = 申請した人の id)
-    where.push(`(type NOT IN ('request_added', 'request_decided') OR d5 = ?)`); binds.push(me.id);
-  }
+  if (me.role !== 'parent') { const c = childWhere(me); where.push(...c.where); binds.push(...c.binds); }
   // 本人が「しまった」投稿は出さない(src/feed.ts)
   where.push(`NOT EXISTS (SELECT 1 FROM feed_hidden h WHERE h.member_id = ? AND h.item_type = type AND h.item_id = id)`); binds.push(me.id);
   const baseWhere = [...where], baseBinds = [...binds];

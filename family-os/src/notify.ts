@@ -42,9 +42,19 @@ export async function notify(env: Env, memberIds: number[], n: NewNotification):
     if (!row) continue;
     made++;
     if (level === 'bell') continue;
-    await pushTo(env, memberId, { id: row.id, title: n.title, body: n.body ?? '', url: n.url ?? '#/' });
+    // Web Push は暗号化したあとで4KBまで。長い本文(朝のまとめなど)は切り詰めて送る(画面のベルには全文が残る)
+    await pushTo(env, memberId, { id: row.id, title: cutBytes(n.title, 300), body: cutBytes(n.body ?? '', 2400), url: n.url ?? '#/' });
   }
   return made;
+}
+
+// UTF-8 で max バイトまでに切り詰める(切ったときは … を付ける)
+export function cutBytes(text: string, max: number): string {
+  const enc = new TextEncoder();
+  if (enc.encode(text).length <= max) return text;
+  let out = '', bytes = 3;   // 3 は … の分
+  for (const ch of text) { const n = enc.encode(ch).length; if (bytes + n > max) break; out += ch; bytes += n; }
+  return out + '…';
 }
 
 // 道具の中から呼ぶとき用。通知に失敗しても道具そのものは失敗させない

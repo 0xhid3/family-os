@@ -216,8 +216,8 @@ async function createPhoto(env: Env, me: Member, albumId: number, b: Json) {
 async function putFile(req: Request, env: Env, me: Member, id: number, which: 'original' | 'thumb') {
   const p = await env.DB.prepare(`SELECT * FROM photos WHERE id = ?`).bind(id).first<Json>();
   if (!p) return err('写真が見つかりません', 404);
-  // サムネイルがまだない動画は、見た人の画面で作って足せる(上げたときに作れなかったもの)
-  const fillThumb = which === 'thumb' && !p.thumb_key && p.status === 'ready';
+  // サムネイルがまだない動画は、見た親の画面で作って足せる(上げたときに作れなかったもの)。子はほかの人の写真には足せない
+  const fillThumb = which === 'thumb' && !p.thumb_key && p.status === 'ready' && me.role === 'parent';
   if (p.uploaded_by !== me.id && !fillThumb) return err('上げた本人だけが送れます', 403);
   const len = Number(req.headers.get('content-length') ?? 0);
   if (!req.body || !len) return err('ファイルが空です');
@@ -276,6 +276,12 @@ async function completeMultipart(env: Env, me: Member, id: number, b: Json) {
   const parts = Array.isArray(b.parts) ? (b.parts as Json[]).map((x) => ({ partNumber: Number(x.part_number), etag: String(x.etag ?? '') })) : [];
   if (!parts.length || parts.some((x) => !Number.isInteger(x.partNumber) || !x.etag)) return err('部分の一覧が正しくありません');
   const obj = await env.PHOTOS.resumeMultipartUpload(p.r2_key, p.upload_id).complete(parts.sort((x, y) => x.partNumber - y.partNumber));
+  // 申告した大きさ(MAX_FILE まで)を超えて分けて上げられていたら、捨てる
+  if (obj.size > MAX_FILE || (Number(p.size) > 0 && obj.size > Number(p.size))) {
+    await env.PHOTOS.delete(p.r2_key);
+    await env.DB.prepare(`UPDATE photos SET upload_id = NULL WHERE id = ?`).bind(id).run();
+    return err('申告したより大きいファイルです。もう一度上げ直してください', 413);
+  }
   await env.DB.batch([
     env.DB.prepare(`UPDATE photos SET status = 'ready', size = ?, upload_id = NULL WHERE id = ?`).bind(obj.size, id),
     env.DB.prepare(`UPDATE albums SET updated_at = datetime('now') WHERE id = ?`).bind(p.album_id),
