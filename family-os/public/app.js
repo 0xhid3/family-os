@@ -2811,6 +2811,8 @@ function babyTimeline(d, rh, isToday, parent, customs) {
   const y = (m) => {
     const t = clamp(m), i = Math.min(SLOTS - 1, Math.floor(t / 15));
     const knots = [[i * 15, top[i]], ...inSlot[i].map((tt, j) => [tt, top[i] + (j + 0.5) * ROW]), [(i + 1) * 15, top[i] + h[i]]];
+    // 記録が15分ちょうど(:00・:15・:30・:45)のときは、枠の上端ではなく、その記録の行の真ん中にする
+    if (knots.length > 2 && knots[1][0] === knots[0][0]) knots.shift();
     for (let k = 1; k < knots.length; k++) {
       const [t0, y0] = knots[k - 1], [t1, y1] = knots[k];
       if (t <= t1) return t1 === t0 ? y0 : y0 + ((t - t0) / (t1 - t0)) * (y1 - y0);
@@ -2818,7 +2820,8 @@ function babyTimeline(d, rh, isToday, parent, customs) {
     return top[i] + h[i];
   };
   const box = (a, b) => `top:${y(a).toFixed(1)}px;height:${Math.max(2, y(b) - y(a)).toFixed(1)}px`;
-  // いつもの時間帯は、左の列の細いカプセルで(ヘルスケアの睡眠グラフのように)。外側の薄い部分がほとんどの日、内側の濃い部分が半分の日
+  // いつもの時間帯は、左の列の細いカプセルで(ヘルスケアの睡眠グラフのように)。外側の薄い部分がほとんどの日、内側の濃い部分が半分の日。
+  // 実際に寝ていた時間は濃い帯、食べた(ミルク・授乳・ごはん・おやつ)時刻は、お腹すく頃の列にドットで重ねる
   const capsule = (w, lane) => `<i class="fos-tl__cap ${lane} is-range" style="${box(w.lo, w.hi)}"></i><i class="fos-tl__cap ${lane}" style="${box(w.from, w.to)}"></i>`;
   // 時刻のめもり(詰まっているところは間引く)
   let lastLabel = -99;
@@ -2846,6 +2849,7 @@ function babyTimeline(d, rh, isToday, parent, customs) {
         ${win.sleep.map((w) => capsule(w, 'is-usual')).join('')}
         ${d.summary.sleep.map(([a, b]) => `<i class="fos-tl__cap is-slept" style="${box(a, b)}"></i>`).join('')}
         ${win.eat.map((w) => capsule(w, 'is-eat')).join('')}
+        ${d.events.filter((e) => EAT_KINDS.includes(e.kind)).map((e) => `<i class="fos-tl__dot is-ate" style="top:${(y(minOf(e.at)) - 4).toFixed(1)}px" title="${esc(e.at.slice(11))} ${esc(e.label ?? '')}"></i>`).join('')}
       </div>
       ${isToday ? `<i class="fos-tl__now" style="top:${y(nowMin).toFixed(1)}px"><span>${nowLocal().slice(11)}</span></i>` : ''}
       <ol class="fos-tl__list">${rows || '<li class="fos-empty">まだ記録はありません</li>'}</ol>
