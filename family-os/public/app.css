@@ -653,7 +653,7 @@ dialog.fos-cropdlg { box-sizing: border-box; width: min(360px, calc(100% - 24px)
 .fos-tl__cap { position: absolute; width: 6px; border-radius: 3px; }
 .fos-tl__cap.is-usual { right: 14px; background: color-mix(in srgb, var(--indigo) 45%, transparent); }
 .fos-tl__cap.is-usual.is-range { background: color-mix(in srgb, var(--indigo) 16%, transparent); }
-.fos-tl__cap.is-slept { right: 14px; background: var(--indigo); }
+.fos-tl__cap.is-slept { right: 14px; background: var(--indigo); box-shadow: 0 0 0 1.5px var(--layer); }  /* 食べたドットと同じ白い縁で、いつもの帯から浮かせる */
 .fos-tl__cap.is-eat { right: 4px; background: color-mix(in srgb, var(--orange) 60%, transparent); }
 .fos-tl__cap.is-eat.is-range { background: color-mix(in srgb, var(--orange) 20%, transparent); }
 /* 食べた時刻のドット(お腹すく頃の列に重ねる) */
