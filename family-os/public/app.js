@@ -5030,15 +5030,27 @@ const photoFile = async (id, name) => {
   const type = blob.type && blob.type !== 'application/octet-stream' ? blob.type : Object.keys(EXT).find((k) => EXT[k] === ext) || (ext === 'jpeg' ? 'image/jpeg' : blob.type);
   return { blob, file: new File([blob], name.split('/').pop(), { type, lastModified: Date.now() }) };
 };
+// 写真アプリに渡せる形のファイルにする(渡せなければ null)。
+// Android の Chrome は .mov(QuickTime)を共有で渡せないが、中身の作りは .mp4 とほぼ同じなので、.mp4 という名前で渡してみる
+function shareableFile(got) {
+  if (navigator.canShare({ files: [got.file] })) return got.file;
+  if (got.file.type === 'video/quicktime' || /\.mov$/i.test(got.file.name)) {
+    const mp4 = new File([got.blob], got.file.name.replace(/\.mov$/i, '') + '.mp4', { type: 'video/mp4', lastModified: got.file.lastModified });
+    if (navigator.canShare({ files: [mp4] })) return mp4;
+  }
+  return null;
+}
 // 拡大表示の ⬇: 1枚を保存する。スマホは写真アプリへ、パソコンはダウンロード。どちらも先に確認する
 async function savePhoto(p) {
   const what = p.kind === 'video' ? '動画' : '写真';
   const name = photoPath(p);
   if (canShareFiles()) {
     toast(`${what}を準備しています…`);
-    const { blob, file } = await photoFile(p.id, name);
-    if (navigator.canShare({ files: [file] })) {
-      const r = await shareDialog(`この${what}を写真アプリに保存します。${SAVE_HINT}`, [file]);
+    const got = await photoFile(p.id, name);
+    const { blob, file } = got;
+    const share = shareableFile(got);
+    if (share) {
+      const r = await shareDialog(`この${what}を写真アプリに保存します。${SAVE_HINT}`, [share]);
       if (r === 'ok') toast(`${what}を渡しました`);
       if (r !== 'error') return;
     }
@@ -5075,7 +5087,9 @@ async function sharePhotos(items, zipName, confirmed = false) {
       toast(`準備しています… ${i + 1} / ${items.length}`);
       let got;
       try { got = await photoFile(it.id, it.path); } catch { rest.push(it); continue; }
-      if (!navigator.canShare({ files: [got.file] })) { rest.push(it); continue; }
+      const share = shareableFile(got);
+      if (!share) { rest.push(it); continue; }
+      got.file = share;
       if (batch.length && (batch.length >= BATCH_N || bytes + got.blob.size > BATCH_B)) { if (!await share(false)) return; }
       batch.push(got); bytes += got.blob.size;
     }
