@@ -241,7 +241,8 @@ a.fos-account__item { color: var(--text); text-decoration: none; }
 .fos-form__actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; }
 /* 選ぶものが3つ以上のダイアログ(askChoice)は、ボタンを縦に並べ、「やめる」をいちばん下に */
 .fos-form__actions--stack { flex-direction: column; align-items: stretch; gap: 8px; }
-.fos-form__actions--stack .fos-btn { width: 100%; margin: 0; }
+.fos-form__actions--stack .fos-btn { width: 100%; min-width: 0; margin: 0; }
+.fos-form__actions--stack .fos-btn { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }   /* 長い選択肢(アルバムの名前など)ははみ出さずに「…」で切る */
 .fos-form__actions--stack .fos-btn[value=""] { order: 1; }
 .fos-btn--danger { color: var(--neg); }
 .fos-disclosure { margin-top: 16px; }
@@ -389,6 +390,15 @@ a.fos-account__item { color: var(--text); text-decoration: none; }
 .fos-tline__meta { color: var(--text2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fos-tline__meta svg { width: 12px; height: 12px; vertical-align: -2px; }
 .fos-toast__act { margin-left: 14px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
+/* LINE の会話(投稿の形と、写真のタイルをそのまま使う) */
+.fos-linelog__day { margin: 18px 4px 8px; color: var(--text2); }
+.fos-linelog__day:first-child { margin-top: 0; }
+.fos-linemsg .fos-post__body > .fos-md { margin-top: 2px; }
+.fos-linemsg__media { display: block; width: min(240px, 100%); margin-top: 8px; border-radius: 12px; }
+video.fos-linemsg__media { width: min(320px, 100%); background: #000; }
+.fos-linemsg audio { display: block; margin-top: 8px; max-width: 100%; }
+.fos-linemsg .fos-post__quote { margin-top: 6px; }
+.fos-post .fos-linemsg__more { display: grid; opacity: .75; }
 .fos-feed__more { display: flex; justify-content: center; padding: 16px; }
 
 .fos-aside { position: sticky; top: calc(var(--bar-h) + 20px); }

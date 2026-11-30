@@ -267,7 +267,7 @@ async function newInsights(env: Env, forParents: boolean): Promise<InsightCard[]
 const appUrl = (env: Env) => (env.APP_URL || '').replace(/\/$/, '');
 
 // 家族の LINE グループ: 設定(LINE_GROUP_ID)か、webhook で記録したグループが1つだけならそれ
-async function familyGroupId(env: Env): Promise<string | null> {
+export async function familyGroupId(env: Env): Promise<string | null> {
   if (env.LINE_GROUP_ID) return env.LINE_GROUP_ID;
   const groups = (await env.DB.prepare(`SELECT id FROM chats WHERE kind = 'group' LIMIT 2`).all<{ id: string }>()).results;
   return groups.length === 1 ? groups[0].id : null;

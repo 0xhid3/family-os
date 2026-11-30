@@ -16,6 +16,7 @@ import { syncCalendars } from './leisure';
 import { importBaby } from './baby-import';
 import { importFoods } from './weaning';
 import { albumImport } from './album-import';
+import { handleLineWebhook, retryLineMedia } from './line-archive';
 
 // Worker が返すすべての応答に付けるセキュリティのヘッダー(public/ の静的ファイルには public/_headers が付く)。
 // 応答がすでに決めているもの(写真の CSP など)は上書きしない
@@ -49,6 +50,8 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     const login = url.pathname.match(/^\/login\/([A-Za-z0-9_-]+)$/);
     if (login) return handleLogin(req, env, login[1]);
     if (url.pathname === '/logout' && req.method === 'POST') return handleLogout(req, env);
+    // LINE の Webhook: 家族のグループの会話を残し、家庭秘書(Grok)にそのまま渡す(src/line-archive.ts)
+    if (url.pathname === '/line/webhook') return handleLineWebhook(req, env, ctx);
     if (url.pathname.startsWith('/api/')) return handleApi(req, env, url.pathname, ctx);
     if (url.pathname.startsWith('/brand/')) { const r = await handleBrandAsset(req, env, url.pathname); if (r) return r; }
 
@@ -130,6 +133,8 @@ export default {
       ctx.waitUntil(dispatchDueRoutines(env).then((r) => console.log('routines dispatched', JSON.stringify(r))));
       // 送り・お迎えの招待を、担当の会社のカレンダーへ(src/school-run.ts)
       ctx.waitUntil(syncRunInvites(env).then((r) => { if (r.sent || r.cancelled || r.failed) console.log('run invites', JSON.stringify(r)); }));
+      // LINE から取り出せていない写真・動画をやり直す(src/line-archive.ts)
+      ctx.waitUntil(retryLineMedia(env).then((r) => { if (r.ready) console.log('line media', r.ready); }).catch((e) => console.error('line media retry failed', e)));
       return;
     }
     // 毎朝7時: 朝のまとめをベルと Web Push で届け、家族の LINE グループにも今日の予定とタスクを送る(src/reminders.ts。LINE をつなぐまでは送らない)

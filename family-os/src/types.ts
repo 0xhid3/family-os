@@ -20,6 +20,9 @@ export interface Env {
   LINE_LOGIN_CHANNEL_SECRET?: string; // そのチャネルシークレット(secret)
   LINE_LOGIN_TEST_BASE?: string;      // テスト用。http://localhost の にせの LINE だけ受け付ける
   MAIL_FROM?: string;         // 送り手のアドレス(家族のドメインの os@ など。Worker の変数)
+  LINE_CHANNEL_SECRET?: string; // Messaging API のチャネルシークレット。LINE の Webhook の署名を確かめる(secret。src/line-archive.ts)
+  LINE_FORWARD_URL?: string;    // LINE の Webhook をそのまま渡す先(家庭秘書=Grok の LINE の Webhook。secret)
+  LINE_DATA_API_BASE?: string;  // テスト用。http://localhost の にせの LINE だけ受け付ける
 }
 
 export interface Member {

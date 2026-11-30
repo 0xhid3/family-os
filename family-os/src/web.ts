@@ -13,6 +13,7 @@ import { handleLineRecoveryApi } from './line-login';
 import { isAdmin } from './toolkit';
 import { notify, vapidKeys } from './notify';
 import { hiddenFeedGroups } from './prefs';
+import { handleLineApi } from './line-archive';
 import { demoAs, demoAsCookie, demoAvailable, demoCookie, demoEnv, demoFamily, demoMember, demoRequested, resetDemo } from './demo';
 
 // 画面(Web)のログインと API。
@@ -175,6 +176,10 @@ export async function handleApi(req: Request, realEnv: Env, path: string, exec?:
 
   if (path.startsWith('/api/albums') || path.startsWith('/api/photos')) {
     const res = await handleAlbumApi(req, env, me, path);
+    if (res) return res;
+  }
+  if (path === '/api/line' || path.startsWith('/api/line/')) {
+    const res = await handleLineApi(req, env, me, path);
     if (res) return res;
   }
   if (path.startsWith('/api/minutes/')) {
