@@ -1787,7 +1787,14 @@ section.fos-card:not(.fos-card--pad) > .fos-skel, .fos-feed .fos-skel--feed { pa
   /* アルバムの中: 追加ボタンは下のバーの ＋ に寄せる。名前・日付の変更は、開いた中に */
   .fos-main:has(.fos-dock) .fos-albumhead__acts { display: none; }
   .fos-dock .fos-dock__spacer { display: block; flex: 1 1 auto; }
-  .fos-dock .fos-albumtools__edit { flex: 0 0 100%; display: flex; flex-wrap: wrap; gap: 8px; }
+  /* 開いた中は、ボタンを並べず、1行ずつのシンプルな一覧にする */
+  .fos-dock .fos-albumtools--detail { gap: 4px; padding: 2px 2px 8px; }
+  .fos-dock .fos-albumtools--detail > .fos-muted { display: none; }   /* 「〇〇が〇枚上げました」は出さない */
+  .fos-dock .fos-albumtools__edit { flex: 0 0 100%; display: flex; flex-direction: column; gap: 0; margin: 0; }
+  .fos-dock .fos-albumtools__edit .fos-btn { justify-content: flex-start; gap: 12px; width: 100%; height: 46px; padding: 0 6px; border: 0; border-radius: 0; background: none; color: var(--text); font-size: 15px; font-weight: 500; }
+  .fos-dock .fos-albumtools__edit .fos-btn + .fos-btn { border-top: 1px solid var(--border); }
+  .fos-dock .fos-albumtools__edit .fos-btn svg { width: 18px; height: 18px; color: var(--text2); }
+  .fos-dock .fos-albumtools__edit .fos-albumtools__del, .fos-dock .fos-albumtools__edit .fos-albumtools__del svg { color: var(--neg); }
   .fos-dock .fos-callegend { margin: 0; }
 }
 
