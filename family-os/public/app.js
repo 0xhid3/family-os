@@ -666,7 +666,7 @@ async function viewInsight(main, id) {
   const box = $('#i-comments', main);
   const paint = (cs) => {
     box.innerHTML = `<h2 class="fos-h3">コメント${cs.length ? ` <span class="fos-muted">${cs.length}</span>` : ''}</h2>
-      ${cs.length ? `<ul class="fos-panel__comments">${cs.map((c) => `<li><div class="fos-panel__cmeta"><strong>${esc(c.by ?? '')}</strong><span class="fos-muted">${jstStamp(c.created_at)}</span></div><div class="fos-pre">${linkify(esc(c.body))}</div></li>`).join('')}</ul>` : ''}
+      ${cs.length ? `<ul class="fos-panel__comments">${cs.map((c) => `<li><div class="fos-panel__cmeta"><strong>${esc(c.by ?? '')}</strong><span class="fos-muted">${jstStamp(c.created_at)}</span></div>${richText(c.body)}</li>`).join('')}</ul>` : ''}
       <form class="fos-panel__cform" data-i-comment><textarea name="body" rows="2" required placeholder="コメントを書く(感想・疑問・決めたことなど)"></textarea>
         <div class="fos-form__actions"><button class="fos-btn fos-btn--primary fos-btn--sm">コメントする</button></div></form>`;
     const form = box.querySelector('[data-i-comment]');
@@ -943,7 +943,7 @@ function personAv(name, cls = '') {
 }
 const replyRow = (c) => `<div class="fos-reply">${personAv(c.by)}<div class="fos-reply__body">
     <div class="fos-post__meta"><strong>${esc(c.by ?? '家族')}</strong>${c.at ? `<span>· ${ago(isoUtc(c.at))}</span>` : ''}</div>
-    <div class="fos-reply__text">${linkify(esc(c.body))}</div></div></div>`;
+    <div class="fos-reply__text">${richText(c.body, true)}</div></div></div>`;
 // たたんでいるとき: 新しい返信を2つまで(古い順)。ほかにもあれば「返信をすべて見る」
 // skip … 投稿の本文そのものがコメントのとき(提案へのコメントの投稿)、その分は数えない
 function replyBlock(th, cc, lr, skip = 0) {
@@ -1317,7 +1317,7 @@ async function openTaskPanel(id, onChange) {
       ${ro ? `<div class="fos-md">${t.notes ? mdLite(t.notes) : '<p class="fos-muted">なし</p>'}</div>` : `<textarea class="fos-panel__notes" data-p-notes rows="5" placeholder="くわしいこと・背景・やり方など">${esc(t.notes ?? '')}</textarea>
       <div class="fos-form__actions"><button class="fos-btn fos-btn--ghost fos-btn--sm" data-p-save-notes>メモを保存</button></div>`}
       <h3 class="fos-panel__h">コメント${t.comments.length ? ` <span class="fos-muted">${t.comments.length}</span>` : ''}</h3>
-      <ul class="fos-panel__comments">${t.comments.map((c) => `<li><div class="fos-panel__cmeta"><strong>${esc(c.by ?? '')}</strong><span class="fos-muted">${stamp(c.created_at)}</span></div><div class="fos-pre">${linkify(esc(c.body))}</div></li>`).join('')}</ul>
+      <ul class="fos-panel__comments">${t.comments.map((c) => `<li><div class="fos-panel__cmeta"><strong>${esc(c.by ?? '')}</strong><span class="fos-muted">${stamp(c.created_at)}</span></div>${richText(c.body)}</li>`).join('')}</ul>
       <form class="fos-panel__cform" data-p-comment><textarea name="body" rows="2" required placeholder="コメントを書く"></textarea>
         <div class="fos-form__actions"><button class="fos-btn fos-btn--primary fos-btn--sm">コメントする</button>${ro || t.status === 'done' ? '' : '<button type="button" class="fos-btn fos-btn--ghost fos-btn--sm" data-p-comment-done>書いて完了</button>'}</div></form>
       <h3 class="fos-panel__h">アクティビティ</h3>
@@ -5610,7 +5610,35 @@ document.addEventListener('error', (e) => {
 }, true);
 
 // 文の中の https://… を押せるリンクにする(esc したあとの文に使う。すでにリンクの中のものはそのまま)。URL は ASCII の文字だけ
-const linkify = (html) => html.replace(/(?<!href="|">)https:\/\/[!#-&*-;=?-~]+/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u.length > 60 ? `${u.slice(0, 57)}…` : u}</a>`);
+const linkify = (html) => html.replace(/(?<!href="|">)https:\/\/[!#-&*-;=?-~]+/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${esc(linkLabel(u))}</a>`);
+// 長い URL は、読みやすいように「ドメイン/…」で出す(押せば元の URL に行く)
+function linkLabel(escapedUrl) {
+  const u = escapedUrl.replace(/&amp;/g, '&');
+  if (u.length <= 40) return u.replace(/^https:\/\//, '');
+  try { const x = new URL(u); return `${x.hostname.replace(/^www\./, '')}${x.pathname.length > 1 || x.search ? '/…' : ''}`; } catch { return `${u.slice(0, 37)}…`; }
+}
+// コメントの文を読みやすく: 改行・箇条書き・番号・太字・リンク(mdLite)。①②… で続けて書かれた手順は、番号の箇条書きにする。
+// clamp: 長いとき(およそ5行より長い)は先だけ見せて「さらに表示」で開く(タイムラインの返信)
+function richText(src, clamp = false) {
+  let t = String(src ?? '').replace(/\r\n/g, '\n');
+  const circled = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
+  if ((t.match(/[①-⑳]/g) ?? []).length >= 2) {
+    t = t.replace(/\s*([①-⑳])\s*/g, (_, c) => `\n${circled.indexOf(c) + 1}. `).replace(/^\n/, '');
+    // 最後の手順のあとに続く「出典は…」「よければ…」は、箇条書きから出す
+    t = t.replace(/(\n\d+\. [^\n]*?。)\s*((?:出典|参考|よければ|なお|ほかに)[^\n]*)$/, '$1\n\n$2');
+  }
+  const html = `<div class="fos-md fos-md--comment">${mdLite(t)}</div>`;
+  const long = t.length > 140 || t.split('\n').filter((l) => l.trim()).length > 4;
+  return clamp && long ? `<div class="fos-clamp">${html}</div><button class="fos-more" type="button" data-more>さらに表示</button>` : html;
+}
+// 「さらに表示」: 押すと、その返信を全部見せる(画面のどこでも同じ)
+document.addEventListener('click', (e) => {
+  const b = e.target.closest?.('[data-more]');
+  if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  b.previousElementSibling?.classList.add('is-open');
+  b.remove();
+}, true);
 // ルールの本文を読みやすく: 見出し(## ###)・箇条書き(- と 1.)・チェック(- [ ])・表(| |)・太字・コード・リンク。先に esc するので安全
 function mdLite(src) {
   // 印に使う文字が本文にもともとあると、印を戻すときにリンクの属性の中へ入り込むので、先に取り除く
