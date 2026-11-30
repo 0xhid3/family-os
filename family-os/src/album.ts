@@ -141,15 +141,11 @@ async function getAlbum(env: Env, me: Member, id: number) {
      FROM photos p WHERE p.album_id = ? AND p.status = 'ready'
      ORDER BY coalesce(p.taken_at, p.created_at), p.id`,
   ).bind(me.id, id).all()).results;
-  // 足あと: 見たことを残し、ほかに見た人を返す(新しい順)
+  // 最後に見た時刻を残す(一覧の「新着」に使う。だれが見たかは画面に出さない)
   await env.DB.prepare(`INSERT INTO album_views (album_id, member_id, viewed_at) VALUES (?, ?, datetime('now'))
     ON CONFLICT (album_id, member_id) DO UPDATE SET viewed_at = excluded.viewed_at`).bind(id, me.id).run();
-  const viewers = (await env.DB.prepare(
-    `SELECT m.name, v.viewed_at FROM album_views v JOIN members m ON m.id = v.member_id WHERE v.album_id = ? AND v.member_id <> ? AND m.status = 'active' ORDER BY v.viewed_at DESC`,
-  ).bind(id, me.id).all<{ name: string; viewed_at: string }>()).results;
   return json({
     ...album,
-    viewers,
     can_edit: isParent(me) || album.created_by === me.id,
     photos: photos.map((p: any) => ({ ...p, can_delete: isParent(me) || p.uploaded_by === me.id })),
   });

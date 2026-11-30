@@ -1,4 +1,4 @@
--- アルバムを見た人(足あと)。1人1アルバムに1行で、最後に見た時刻だけ残す
+-- アルバムを最後に見た時刻(一覧の「新着」に使う)。1人1アルバムに1行
 CREATE TABLE IF NOT EXISTS album_views (
   album_id  INTEGER NOT NULL REFERENCES albums(id) ON DELETE CASCADE,
   member_id INTEGER NOT NULL REFERENCES members(id),
