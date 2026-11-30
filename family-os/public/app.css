@@ -850,7 +850,10 @@ dialog.fos-cropdlg { box-sizing: border-box; width: min(360px, calc(100% - 24px)
 .fos-tile__ph svg { width: 32px; height: 32px; }
 .fos-tile__video { position: absolute; right: 8px; bottom: 8px; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: rgba(0, 0, 0, 0.55); color: #fff; }
 .fos-tile__video svg { width: 13px; height: 13px; fill: #fff; stroke: none; }
-.fos-tile__likes { position: absolute; left: 8px; bottom: 6px; color: #fff; font-size: 12px; font-weight: 600; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6); }
+.fos-tile__likes { position: absolute; left: 8px; bottom: 6px; display: inline-flex; align-items: center; gap: 3px; color: #fff; font-size: 12px; font-weight: 600; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6); }
+/* 文の中のハート(写真の上・拡大表示のいいね) */
+.fos-heart { width: 1.1em; height: 1.1em; fill: currentColor; stroke: none; vertical-align: -0.2em; }
+.fos-tile__likes .fos-heart { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5)); }
 .fos-main.is-drop { outline: 3px dashed var(--btn); outline-offset: -12px; border-radius: 24px; }
 .fos-upload__head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 10px; }
 .fos-progress { height: 6px; border-radius: 3px; background: var(--layer3); overflow: hidden; }
