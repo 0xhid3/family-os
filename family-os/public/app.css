@@ -1079,6 +1079,8 @@ body.is-signed-out .fos-main { margin-left: 0; }
 /* アルバム: 上げた人で絞る・まとめてダウンロード */
 .fos-albumtools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 4px 0 16px; }
 .fos-albumtools__edit { display: inline-flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.fos-albumtools__label { display: none; }
+#ph-filter small { margin-left: 4px; color: var(--text2); font-size: 0.9em; }
 .fos-albumtools .fos-btn svg { width: 15px; height: 15px; margin-right: 4px; }
 .fos-pagehead .fos-albumtools { margin: 16px 0 0; }
 .fos-dlpanel { position: fixed; right: 20px; bottom: 20px; z-index: 50; display: grid; gap: 8px; width: min(340px, calc(100vw - 40px)); padding: 16px 18px; border-radius: 16px; background: var(--layer); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18); }
@@ -1795,6 +1797,15 @@ section.fos-card:not(.fos-card--pad) > .fos-skel, .fos-feed .fos-skel--feed { pa
   .fos-dock .fos-albumtools__edit .fos-btn + .fos-btn { border-top: 1px solid var(--border); }
   .fos-dock .fos-albumtools__edit .fos-btn svg { width: 18px; height: 18px; color: var(--text2); }
   .fos-dock .fos-albumtools__edit .fos-albumtools__del, .fos-dock .fos-albumtools__edit .fos-albumtools__del svg { color: var(--neg); }
+  /* 上げた人の絞り込みも、編集と同じ1行ずつの一覧に(選んでいる行にチェック) */
+  .fos-dock .fos-albumtools__label { display: block; flex: 0 0 100%; margin: 6px 6px 0; color: var(--text2); font-size: 12px; font-weight: 600; }
+  .fos-dock .fos-albumtools--detail #ph-filter { flex: 0 0 100%; display: flex; flex-direction: column; gap: 0; padding: 0; border-radius: 0; background: none; }
+  .fos-dock .fos-albumtools--detail #ph-filter button { display: flex; align-items: center; gap: 8px; width: 100%; height: 46px; padding: 0 6px; border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--text); font-size: 15px; font-weight: 500; text-align: left; }
+  .fos-dock .fos-albumtools--detail #ph-filter button + button { border-top: 1px solid var(--border); }
+  .fos-dock .fos-albumtools--detail #ph-filter button span { flex: 1; }
+  .fos-dock .fos-albumtools--detail #ph-filter small { margin: 0; font-size: 13px; }
+  .fos-dock .fos-albumtools--detail #ph-filter button.is-active { color: var(--link); }
+  .fos-dock .fos-albumtools--detail #ph-filter button.is-active::after { content: '✓'; font-weight: 700; }
   .fos-dock .fos-callegend { margin: 0; }
 }
 
