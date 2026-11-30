@@ -5262,21 +5262,32 @@ async function viewAlbum(main, id, openPhoto = null) {
       if (!groups.length || groups[groups.length - 1].d !== d) groups.push({ d, items: [] });
       groups[groups.length - 1].items.push(p);
     }
+    // スマホでは、絞り込み・名前や日付の変更・ダウンロード・追加を下のバーに寄せる(パソコンでは今までどおり見出しの下)
+    const dockWasOpen = !!document.querySelector('#album-head .fos-dock.is-open');
+    const hasPanel = ups.length > 1 || album.can_edit;
     $('#album-head').innerHTML = `
       <p class="fos-eyebrow"><a href="#/albums">アルバム</a> ›</p>
       <div class="fos-albumhead"><div><h1 class="fos-h1">${esc(album.title)}</h1>
         <p class="fos-sub">${album.photos.length}枚${album.event_date ? ` · ${md(album.event_date)}` : ''} · ${esc(album.created_by_name ?? '')}さんが作成</p>
         ${album.event_date && kidsAgesOn(album.event_date) ? `<p class="fos-sub fos-albumhead__ages">${esc(kidsAgesOn(album.event_date))}</p>` : ''}
 </div>
-        <div class="fos-btnrow">
+        <div class="fos-btnrow fos-albumhead__acts">
           <label class="fos-btn fos-btn--primary">${svg('M12 5v14M5 12h14')}写真・動画を追加<input type="file" id="pick" accept="image/*,video/*" multiple hidden></label>
-          ${album.can_edit ? `<button class="fos-btn fos-btn--ghost" id="rename">名前を変える</button><button class="fos-btn fos-btn--ghost" id="redate">日付を変える</button><button class="fos-btn fos-btn--ghost" id="del-album">アルバムを消す</button>` : ''}
         </div></div>
-      <div class="fos-albumtools">
-        ${ups.length > 1 ? `<div class="fos-seg fos-seg--sm" id="ph-filter"><button class="${!pick ? 'is-active' : ''}" data-v="">すべて(${album.photos.length})</button>${ups.map(([nm, n]) => `<button class="${pick === nm ? 'is-active' : ''}" data-v="${esc(nm)}">${esc(nm)}(${n})</button>`).join('')}</div>`
-          : `<span class="fos-muted">${ups.map(([nm, n]) => `${esc(nm)}が${n}枚上げました`).join('')}</span>`}
-        <button class="fos-btn fos-btn--ghost fos-btn--sm" id="dl-album" type="button">${svg('M12 4v11M7 10l5 5 5-5M5 20h14')}${pick ? `${esc(pick)}の分を` : ''}まとめてダウンロード(${fmtBytes(shownPhotos.reduce((n, p) => n + (p.size || 0), 0))})</button>
+      <div class="fos-dock fos-dock--noq${dockWasOpen ? ' is-open' : ''}">
+        ${hasPanel ? dockToggle(ICON_FILTER, 'album-photo-sum', '絞り込み・アルバムの編集') : '<span class="fos-dock__m fos-dock__spacer"></span>'}
+        <button class="fos-dock__ic fos-dock__m" type="button" id="dl-album-m" aria-label="まとめてダウンロード">${svg('M12 4v11M7 10l5 5 5-5M5 20h14')}</button>
+        ${dockAdd('写真・動画を追加', 'id="pick-m"')}
+        <div class="fos-albumtools fos-dock__panel">
+          ${ups.length > 1 ? `<div class="fos-seg fos-seg--sm" id="ph-filter"><button class="${!pick ? 'is-active' : ''}" data-v="">すべて(${album.photos.length})</button>${ups.map(([nm, n]) => `<button class="${pick === nm ? 'is-active' : ''}" data-v="${esc(nm)}">${esc(nm)}(${n})</button>`).join('')}</div>`
+            : `<span class="fos-muted">${ups.map(([nm, n]) => `${esc(nm)}が${n}枚上げました`).join('')}</span>`}
+          <button class="fos-btn fos-btn--ghost fos-btn--sm" id="dl-album" type="button">${svg('M12 4v11M7 10l5 5 5-5M5 20h14')}${pick ? `${esc(pick)}の分を` : ''}まとめてダウンロード(${fmtBytes(shownPhotos.reduce((n, p) => n + (p.size || 0), 0))})</button>
+          ${album.can_edit ? `<span class="fos-albumtools__edit"><button class="fos-btn fos-btn--ghost fos-btn--sm" id="rename" type="button">名前を変える</button><button class="fos-btn fos-btn--ghost fos-btn--sm" id="redate" type="button">日付を変える</button><button class="fos-btn fos-btn--ghost fos-btn--sm" id="del-album" type="button">アルバムを消す</button></span>` : ''}
+        </div>
       </div>`;
+    if (hasPanel) $('#album-photo-sum').textContent = pick ? `${pick}の写真` : ups.length > 1 ? 'すべての人' : '編集';
+    $('#dl-album-m').onclick = () => $('#dl-album').click();
+    $('#pick-m').onclick = () => $('#pick').click();
     $('#ph-filter')?.addEventListener('click', (e) => { const bt = e.target.closest('button'); if (bt) { albumState.photoUploader = bt.dataset.v || null; paint(); } });
     $('#dl-album').onclick = () => downloadPhotos(shownPhotos.map((p) => ({ id: p.id, path: photoPath(p), size: p.size, when: p.taken_at || p.created_at })), `${safeName(album.title)}${pick ? `_${safeName(pick)}` : ''}`);
     $('#grid').innerHTML = groups.length ? groups.map((g) => `
