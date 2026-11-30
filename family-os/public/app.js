@@ -5247,8 +5247,6 @@ function kidsAgesOn(day) {
   if (!day) return '';
   return (state.ctx?.family ?? []).filter((f) => f.role === '子' && f.birth_date && f.birth_date <= day).map((k) => `${k.name} ${ageOn(k.birth_date, day)}`).join(' · ');
 }
-// 見た人(足あと): 「美咲さん 11/30・陽菜さん 11/28」
-const viewersText = (vs) => vs.map((v) => { const t = new Date(`${v.viewed_at.replace(' ', 'T')}Z`); return `${v.name}さん ${t.getMonth() + 1}/${t.getDate()}`; }).join('・');
 
 async function viewAlbum(main, id, openPhoto = null) {
   let album;
@@ -5269,7 +5267,7 @@ async function viewAlbum(main, id, openPhoto = null) {
       <div class="fos-albumhead"><div><h1 class="fos-h1">${esc(album.title)}</h1>
         <p class="fos-sub">${album.photos.length}枚${album.event_date ? ` · ${md(album.event_date)}` : ''} · ${esc(album.created_by_name ?? '')}さんが作成</p>
         ${album.event_date && kidsAgesOn(album.event_date) ? `<p class="fos-sub fos-albumhead__ages">${esc(kidsAgesOn(album.event_date))}</p>` : ''}
-        ${album.viewers?.length ? `<p class="fos-muted fos-albumhead__viewers">見た人: ${esc(viewersText(album.viewers))}</p>` : ''}</div>
+</div>
         <div class="fos-btnrow">
           <label class="fos-btn fos-btn--primary">${svg('M12 5v14M5 12h14')}写真・動画を追加<input type="file" id="pick" accept="image/*,video/*" multiple hidden></label>
           ${album.can_edit ? `<button class="fos-btn fos-btn--ghost" id="rename">名前を変える</button><button class="fos-btn fos-btn--ghost" id="redate">日付を変える</button><button class="fos-btn fos-btn--ghost" id="del-album">アルバムを消す</button>` : ''}
