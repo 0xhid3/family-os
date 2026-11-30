@@ -18,7 +18,8 @@ type Rule = { section: string; rules: string; sent_at?: string | null };
 export const DEFAULT_STEPS = [
   'MCP(family-os)の道具は、すべて acting_as を「{acting_as}」にして呼ぶ。',
   'routines の各ルーティンを1つずつ全部やる(途中でやめない)。何をするかは、そのルーティンの instructions に従う(MCP の family-os の側で管理している)。',
-  'はじめに get_due_routines を呼び、family と context(家族の年齢・住まい・好み)、各ルーティンの recent・not_wanted・liked を読む。recent と同じ内容はくり返さず、not_wanted に似たものは避け、liked に近い方向を優先する。',
+  'はじめに get_due_routines を呼び、family と context(家族の年齢・住まい・好み)と、各ルーティンの recent・feedback・helpful・avoid_topics を読む。recent と同じ内容はくり返さない。',
+  '家族の反応の使い方(1回の反応に振られすぎない): helpful(タスクにした・会議で話すことにした・残した)は役に立った方向なので優先する。いいねは軽い好意。feedback の comments は家族のはっきりした意見なので、訂正や指摘があれば次から直す。dismissed は「いらない」で、reason ごとに使い分ける: 「もう知っている・済んだ」は同じ話をくり返さないだけ(テーマは続けてよい)、「今は時期じゃない」は時期をずらしてまた出してよい、「中身が浅い・まちがい」はテーマはそのままで調べ方を良くする、「理由なし」は同じ題をくり返さないことだけに使う。テーマごと避けるのは avoid_topics(「このテーマ自体いらない」)にあるものだけ。',
   'condition があるルーティンは、まずその条件を満たしているかを確かめる。満たしていなければ調べずに complete_routine を skip: true と reason(満たしていない理由)で呼ぶ。',
   'complete_routine で書き戻す。id はルーティンの id。title は具体的に、summary は2〜3文、body は箇条書きでくわしく、links に出典の URL。伝えることがなければ skip: true と reason。',
   'LINE: send_line が true のルーティンだけ、complete_routine で書き戻したあとに、家族の LINE グループへ要点(title と summary の2〜3文)を送る。skip したときは送らない。send_line が false のルーティンは LINE に送らない(instructions に「LINE には送らない」とあっても、send_line が true ならこちらに従う)。',

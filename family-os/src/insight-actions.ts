@@ -13,6 +13,15 @@ import { agentTarget } from './agent-target';
 
 const UA = 'Mozilla/5.0 (compatible; family-os/1.0)';
 
+// 「いらない」の理由。テーマごと避けるのは topic だけ(ほかは、くり返さない・時期をずらす・調べ方を良くする)
+export const DISMISS_REASONS: Record<string, string> = {
+  known: 'もう知っている・済んだ',
+  timing: '今は時期じゃない',
+  quality: '中身が浅い・まちがい',
+  topic: 'このテーマ自体いらない',
+  other: 'その他',
+};
+
 export const insightActionToolSpecs: ToolSpec[] = [
   {
     name: 'get_insight',
@@ -26,6 +35,8 @@ export const insightActionToolSpecs: ToolSpec[] = [
       id: int('提案の id'),
       action: { type: 'string', enum: ['save', 'unsave', 'task', 'untask', 'meeting', 'unmeeting', 'dismiss', 'restore'] },
       assignee: str('task のときの担当(省略で頼んだ人)'),
+      reason: { type: 'string', enum: Object.keys(DISMISS_REASONS), description: 'dismiss のときの理由(任意)。known=もう知っている・済んだ、timing=今は時期じゃない、quality=中身が浅い・まちがい、topic=このテーマ自体いらない、other=その他。家族が言っていないときは付けない' },
+      note: str('dismiss のときのひとこと(任意)'),
     }, ['id', 'action']),
   },
   {
@@ -152,12 +163,15 @@ export const insightActionHandlers: Record<string, Handler> = {
       }
       case 'dismiss': {
         requireParent(ctx, '提案を「いらない」にすること');
-        await db.prepare(`UPDATE insights SET status = 'archived', archived_by = ? WHERE id = ?`).bind(ctx.me.id, r.id).run();
-        return { ok: true, dismissed: true };
+        const reason = a.reason && Object.hasOwn(DISMISS_REASONS, a.reason) ? String(a.reason) : null;
+        const note = a.note ? String(a.note).trim().slice(0, 300) || null : null;
+        await db.prepare(`UPDATE insights SET status = 'archived', archived_by = ?, dismiss_reason = ?, dismiss_note = ?, dismissed_at = datetime('now') WHERE id = ?`)
+          .bind(ctx.me.id, reason, note, r.id).run();
+        return { ok: true, dismissed: true, reason };
       }
       case 'restore': {
         requireParent(ctx, '提案を戻すこと');
-        await db.prepare(`UPDATE insights SET status = 'active', archived_by = NULL WHERE id = ?`).bind(r.id).run();
+        await db.prepare(`UPDATE insights SET status = 'active', archived_by = NULL, dismiss_reason = NULL, dismiss_note = NULL, dismissed_at = NULL WHERE id = ?`).bind(r.id).run();
         return { ok: true };
       }
       default: throw new ToolError('action は save・unsave・task・untask・meeting・unmeeting・dismiss・restore のどれかです');

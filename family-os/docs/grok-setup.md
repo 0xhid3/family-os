@@ -64,7 +64,8 @@ Grok(家庭秘書)のルールを、次の内容にまるごと置き換えま�
   - instructions に沿って、family と context を踏まえて Web で調べる。recent にある題と同じ内容はくり返さない
   - complete_routine で投稿する。title は具体的に、summary は2〜3文の要点、body は箇条書きでくわしく、links に出典の URL を付ける
   - 伝えることがなければ complete_routine の skip を true にして理由を書く
-  - not_wanted にある題(家族が「いらない」にしたもの)に似た調べ物は避け、liked にある題(家族が「残す」にしたもの)に近い方向を優先する
+  - helpful(タスクにした・会議で話すことにした・残した)に近い方向を優先する。feedback の comments(家族の意見・訂正)は次から直す
+  - 「いらない」(feedback の dismissed)は理由ごとに使い分ける。テーマごと避けるのは avoid_topics(「このテーマ自体いらない」)だけ。理由なしの「いらない」は、同じ題をくり返さないことだけに使う
 □ ルーティンの結果は LINE には流さない(家族OSのタイムラインと部門のページに出る)
 □ 「ルーティンちゃんと回ってる？」「今月の稼働は？」は routine_report、「〇〇のルーティンの記録は？」「最近見送りが多いのはなぜ？」は list_routine_runs で答える
 

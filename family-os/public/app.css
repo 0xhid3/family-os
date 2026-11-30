@@ -1967,3 +1967,10 @@ section.fos-card:not(.fos-card--pad) > .fos-skel, .fos-feed .fos-skel--feed { pa
 .fos-clamp { max-height: 8.6em; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 65%, transparent); mask-image: linear-gradient(to bottom, #000 65%, transparent); }
 .fos-clamp.is-open { max-height: none; -webkit-mask-image: none; mask-image: none; }
 .fos-more { border: 0; background: none; padding: 2px 0; margin-top: 2px; color: var(--link); font: inherit; font-size: 14px; cursor: pointer; }
+/* 「いらない」の理由 */
+.fos-dismiss { display: grid; gap: 8px; }
+.fos-dismiss__opt { display: flex; gap: 10px; align-items: flex-start; padding: 9px 12px; border: 1px solid var(--border); border-radius: 12px; cursor: pointer; }
+.fos-dismiss__opt:has(input:checked) { border-color: var(--link); background: var(--layer2); }
+.fos-form .fos-dismiss__opt input[type="radio"] { flex: 0 0 18px; width: 18px; height: 18px; min-height: 0; margin: 2px 0 0; padding: 0; }
+.fos-dismiss__opt span { display: grid; gap: 1px; flex: 1; min-width: 0; font-size: 14px; line-height: 1.45; }
+.fos-dismiss__opt small { color: var(--text2, #6e6e73); font-size: 12px; }

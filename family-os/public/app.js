@@ -593,6 +593,33 @@ const fromInsightId = (src) => Number(String(src ?? '').match(/^insight:(\d+)$/)
 const topicList = (items) => items.length ? `<ul class="fos-plainlist">${items.map((x) => { const iid = fromInsightId(x.source); return `<li><div>${deptChip(x.department)}${iid ? `<div class="fos-topic">${insightMini(iid)}<p>${esc(x.content)}</p></div>` : `<p>${esc(x.content)}</p>`}${x.by ? `<span class="fos-muted">${esc(x.by)}が入れた</span>` : ''}</div><button class="fos-btn fos-btn--ghost fos-btn--sm" data-close="${x.id}">話し終えた</button></li>`; }).join('')}</ul>` : emptyState('議題はありません');
 const siteOf = (links) => { try { return new URL((Array.isArray(links) ? links : JSON.parse(links || '[]'))[0]?.url).hostname.replace(/^www\./, ''); } catch { return ''; } };
 // ───────── 提案のアクション(残す・タスクにする・会議で話す・いらない) ─────────
+// 「いらない」の理由を1タップで(選ばなくてもよい)。理由で、家庭秘書が次にすることが変わる(テーマごと避けるのは「このテーマ自体いらない」だけ)
+const DISMISS_CHOICES = [
+  ['known', 'もう知っている・済んだ', '同じ話をくり返さない'],
+  ['timing', '今は時期じゃない', 'しばらくしたら、また出す'],
+  ['quality', '中身が浅い・まちがい', 'テーマはそのまま、調べ方を良くする'],
+  ['topic', 'このテーマ自体いらない', 'このテーマは出さない'],
+  ['other', 'その他', ''],
+];
+function askDismiss() {
+  return new Promise((resolve) => {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'fos-modal';
+    dlg.innerHTML = `<form method="dialog" class="fos-form fos-form--modal">
+      <p class="fos-field--full fos-askmsg">この提案を「いらない」にします。タイムラインと部門のページから消えます。<br><span class="fos-muted">よければ理由を選んでください(選ばなくても大丈夫です)。</span></p>
+      <div class="fos-field--full fos-dismiss">${DISMISS_CHOICES.map(([v, label, note]) => `<label class="fos-dismiss__opt"><input type="radio" name="reason" value="${v}"><span><strong>${esc(label)}</strong>${note ? `<small>${esc(note)}</small>` : ''}</span></label>`).join('')}</div>
+      <label class="fos-field fos-field--full"><span>ひとこと(任意)</span><input name="note" maxlength="300" placeholder="例: 保育園の情報はもう十分"></label>
+      <div class="fos-form__actions fos-field--full"><button class="fos-btn fos-btn--ghost" value="" formnovalidate>やめる</button><button class="fos-btn fos-btn--primary" value="ok">いらないにする</button></div>
+    </form>`;
+    document.body.appendChild(dlg);
+    dlg.showModal();
+    dlg.addEventListener('close', () => {
+      const f = dlg.querySelector('form');
+      const out = dlg.returnValue === 'ok' ? { ...(f.reason.value ? { reason: f.reason.value } : {}), ...(f.note.value.trim() ? { note: f.note.value.trim() } : {}) } : null;
+      dlg.remove(); resolve(out);
+    });
+  });
+}
 const iaState = (x) => {
   if (typeof x === 'string') { const [sv, t, m] = x.split(','); return { saved: sv === '1', task: +t || null, meeting: +m || null }; }
   return { saved: !!x.saved_at, task: x.task_id || null, meeting: x.meeting_item_id || null };
@@ -626,10 +653,11 @@ document.addEventListener('click', async (e) => {
   const btn = e.target.closest('[data-ia]'); if (!btn) return;
   e.preventDefault(); e.stopPropagation();
   const id = +btn.dataset.iaId, act = btn.dataset.ia, bar = btn.closest('[data-ia-bar]');
-  if (act === 'dismiss' && !await askConfirm('この提案を「いらない」にします。タイムラインと部門のページから消え、家庭秘書は似た調べ物を減らします。')) return;
+  let extra = {};
+  if (act === 'dismiss') { const d = await askDismiss(); if (!d) return; extra = d; }
   btn.disabled = true;
   try {
-    const r = await api('act_on_insight', { id, action: act });
+    const r = await api('act_on_insight', { id, action: act, ...extra });
     const st = iaState(bar?.dataset.iaSt ?? '0,,');
     if (act === 'save') { st.saved = true; toast(r.image_saved ? '残しました(画像も保存しました)' : '残しました'); }
     if (act === 'unsave') { st.saved = false; toast('残すのをやめました'); }
