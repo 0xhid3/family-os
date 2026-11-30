@@ -1187,6 +1187,7 @@ async function viewHome(main) {
         <div class="fos-feed__more"><button class="fos-btn fos-btn--ghost" id="feed-more" hidden>もっと見る</button></div>
       </section>
       <aside class="fos-aside">
+        <section class="fos-card fos-card--pad fos-memories" id="memories-card" hidden></section>
         <section class="fos-card fos-card--pad" id="today-card"><h2 class="fos-h3">今日</h2>${skel('lines', 3)}</section>
         ${state.isParent ? '<section class="fos-card fos-card--pad" id="soon-card" hidden></section>' : ''}
         <section class="fos-card fos-card--pad">
@@ -1203,6 +1204,19 @@ async function viewHome(main) {
         </section>
       </aside>
     </div>`;
+
+  // 1年前の今日(同じ月日に撮った写真)。なければ出さない
+  getJSON('/api/albums/memories').then((m) => {
+    const box = $('#memories-card');
+    if (!box || !m.photos?.length) return;
+    const years = [...new Set(m.photos.map((p) => p.years_ago))];
+    box.innerHTML = `<h2 class="fos-h3">${years.length === 1 ? `${years[0]}年前の今日` : '前の年の今日'}</h2>
+      <div class="fos-memories__grid">${m.photos.slice(0, 6).map((p) => `<a class="fos-tile" href="#/albums/${p.album_id}/${p.id}" aria-label="${esc(p.album_title)}の写真">
+        ${p.has_thumb ? `<img src="${photoSrc(p.id, true)}" alt="" loading="lazy">` : `<span class="fos-tile__ph">${svg(p.kind === 'video' ? PLAY : 'M4 6.5h16v11H4zM4 15l4.5-4 3.5 3 3-2.5L20 15')}</span>`}
+      </a>`).join('')}</div>
+      <p class="fos-muted">${esc([...new Set(m.photos.map((p) => `${p.taken_at.slice(0, 4)}年「${p.album_title}」`))].slice(0, 3).join('・'))}${kidsAgesOn(m.photos[0].taken_at.slice(0, 10)) ? ` · ${esc(kidsAgesOn(m.photos[0].taken_at.slice(0, 10)))}` : ''}</p>`;
+    box.hidden = false;
+  }).catch(() => {});
 
   let kind = 'all', next = null;
   const shown = new Set();   // 出した提案(返信で上がった提案が、次のページにもう一度出ないように)
@@ -5189,7 +5203,7 @@ async function viewAlbums(main) {
         <div class="fos-albumcard__grid is-n${Math.min(4, (a.preview_ids ?? []).length)}">${(a.preview_ids ?? []).length
           ? a.preview_ids.slice(0, 4).map((pid) => `<img src="${photoSrc(pid, true)}" alt="" loading="lazy">`).join('')
           : `<span class="fos-albumcard__empty">${svg('M4 6.5h16v11H4zM4 15l4.5-4 3.5 3 3-2.5L20 15')}</span>`}</div>
-        <div class="fos-albumcard__meta"><strong>${esc(a.title)}</strong><span>${who() ? `${esc(who())}が${countOf(a)}枚` : `${a.photo_count}枚`}${a.event_date ? ` · ${a.event_date.replace(/-/g, '/')}` : ''}</span></div>
+        <div class="fos-albumcard__meta"><strong>${a.is_new ? '<span class="fos-albumcard__new">新着</span>' : ''}${esc(a.title)}</strong><span>${who() ? `${esc(who())}が${countOf(a)}枚` : `${a.photo_count}枚`}${a.event_date ? ` · ${a.event_date.replace(/-/g, '/')}` : ''}</span></div>
       </a>`).join('') : `<div class="fos-albums__empty">${emptyState(words().length ? '当てはまるアルバムはありません' : albums.length ? 'この人が上げた写真はありません' : 'まだアルバムはありません')}</div>`;
   };
   let searchSeq = 0;
@@ -5221,6 +5235,21 @@ async function viewAlbums(main) {
   await load();
 }
 
+// 撮ったときの子どもの年齢(「瑛音 1歳3か月」)。その日に生まれていない子は出さない
+function ageOn(birth, day) {
+  const [by, bm, bd] = birth.split('-').map(Number), [ty, tm, td] = day.split('-').map(Number);
+  const months = (ty - by) * 12 + (tm - bm) - (td < bd ? 1 : 0);
+  if (months < 1) return `生後${Math.round((Date.parse(day) - Date.parse(birth)) / 86400000)}日`;
+  const y = Math.floor(months / 12), m = months % 12;
+  return y >= 6 ? `${y}歳` : y === 0 ? `${m}か月` : `${y}歳${m ? `${m}か月` : ''}`;
+}
+function kidsAgesOn(day) {
+  if (!day) return '';
+  return (state.ctx?.family ?? []).filter((f) => f.role === '子' && f.birth_date && f.birth_date <= day).map((k) => `${k.name} ${ageOn(k.birth_date, day)}`).join(' · ');
+}
+// 見た人(足あと): 「美咲さん 11/30・陽菜さん 11/28」
+const viewersText = (vs) => vs.map((v) => { const t = new Date(`${v.viewed_at.replace(' ', 'T')}Z`); return `${v.name}さん ${t.getMonth() + 1}/${t.getDate()}`; }).join('・');
+
 async function viewAlbum(main, id, openPhoto = null) {
   let album;
   const load = async () => { album = await apiJSON('GET', `/api/albums/${id}`); paint(); };
@@ -5238,7 +5267,9 @@ async function viewAlbum(main, id, openPhoto = null) {
     $('#album-head').innerHTML = `
       <p class="fos-eyebrow"><a href="#/albums">アルバム</a> ›</p>
       <div class="fos-albumhead"><div><h1 class="fos-h1">${esc(album.title)}</h1>
-        <p class="fos-sub">${album.photos.length}枚${album.event_date ? ` · ${md(album.event_date)}` : ''} · ${esc(album.created_by_name ?? '')}さんが作成</p></div>
+        <p class="fos-sub">${album.photos.length}枚${album.event_date ? ` · ${md(album.event_date)}` : ''} · ${esc(album.created_by_name ?? '')}さんが作成</p>
+        ${album.event_date && kidsAgesOn(album.event_date) ? `<p class="fos-sub fos-albumhead__ages">${esc(kidsAgesOn(album.event_date))}</p>` : ''}
+        ${album.viewers?.length ? `<p class="fos-muted fos-albumhead__viewers">見た人: ${esc(viewersText(album.viewers))}</p>` : ''}</div>
         <div class="fos-btnrow">
           <label class="fos-btn fos-btn--primary">${svg('M12 5v14M5 12h14')}写真・動画を追加<input type="file" id="pick" accept="image/*,video/*" multiple hidden></label>
           ${album.can_edit ? `<button class="fos-btn fos-btn--ghost" id="rename">名前を変える</button><button class="fos-btn fos-btn--ghost" id="redate">日付を変える</button><button class="fos-btn fos-btn--ghost" id="del-album">アルバムを消す</button>` : ''}
@@ -5251,7 +5282,7 @@ async function viewAlbum(main, id, openPhoto = null) {
     $('#ph-filter')?.addEventListener('click', (e) => { const bt = e.target.closest('button'); if (bt) { albumState.photoUploader = bt.dataset.v || null; paint(); } });
     $('#dl-album').onclick = () => downloadPhotos(shownPhotos.map((p) => ({ id: p.id, path: photoPath(p), size: p.size, when: p.taken_at || p.created_at })), `${safeName(album.title)}${pick ? `_${safeName(pick)}` : ''}`);
     $('#grid').innerHTML = groups.length ? groups.map((g) => `
-      <h2 class="fos-griddate">${g.d ? `${g.d.replace(/-/g, '/')}(${weekday(g.d)})` : '日付なし(アルバムの「日付を変える」で入れられます)'}</h2>
+      <h2 class="fos-griddate">${g.d ? `${g.d.replace(/-/g, '/')}(${weekday(g.d)})${kidsAgesOn(g.d) ? `<span class="fos-griddate__ages">${esc(kidsAgesOn(g.d))}</span>` : ''}` : '日付なし(アルバムの「日付を変える」で入れられます)'}</h2>
       <div class="fos-grid">${g.items.map((p) => `
         <button class="fos-tile" data-open="${p.id}" aria-label="${p.kind === 'video' ? '動画' : '写真'}を開く">
           ${p.has_thumb ? `<img src="${photoSrc(p.id, true)}" alt="" loading="lazy">` : `<span class="fos-tile__ph">${svg(p.kind === 'video' ? PLAY : 'M4 6.5h16v11H4zM4 15l4.5-4 3.5 3 3-2.5L20 15')}</span>`}
@@ -5590,7 +5621,7 @@ function openViewer(album, startId, reload) {
         <button class="fos-viewer__nav fos-viewer__nav--next" data-act="next" aria-label="次へ" ${i === list.length - 1 ? 'hidden' : ''}>${svg('m10 7 5 5-5 5')}</button>
       </div>
       <div class="fos-viewer__bar">
-        <div class="fos-viewer__info"><strong>${esc(p.uploaded_by_name ?? '')}</strong><span>${when2}</span>${p.caption ? `<p>${esc(p.caption)}</p>` : ''}</div>
+        <div class="fos-viewer__info"><strong>${esc(p.uploaded_by_name ?? '')}</strong><span>${when2}</span>${p.taken_at && kidsAgesOn(p.taken_at.slice(0, 10)) ? `<span class="fos-viewer__ages">${esc(kidsAgesOn(p.taken_at.slice(0, 10)))}</span>` : ''}${p.caption ? `<p>${esc(p.caption)}</p>` : ''}</div>
         <div class="fos-viewer__acts">
           <button class="fos-viewer__like ${p.liked ? 'is-on' : ''}" data-act="like" aria-pressed="${!!p.liked}">♥ <span>${p.likes || ''}</span></button>
           <button class="fos-viewer__like" data-act="comments">コメント ${p.comments || ''}</button>

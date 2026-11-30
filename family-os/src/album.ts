@@ -1,5 +1,6 @@
 import { notifyThreadComment, notifyThreadLike } from './feed';
 import type { Env, Member } from './types';
+import { todayJST } from './time';
 
 // アルバムの API(画面から使う。ログインした家族だけ)。
 //   写真・動画の本体は R2 に置き、ここで権限を確かめてから配る。
@@ -22,7 +23,8 @@ export async function handleAlbumApi(req: Request, env: Env, me: Member, path: s
   const method = req.method;
   let m: RegExpMatchArray | null;
 
-  if (path === '/api/albums' && method === 'GET') return json(await listAlbums(env));
+  if (path === '/api/albums' && method === 'GET') return json(await listAlbums(env, me));
+  if (path === '/api/albums/memories' && method === 'GET') return json(await memories(env));
   if (path === '/api/albums/search' && method === 'GET') return json(await searchComments(env, new URL(req.url).searchParams.get('q') ?? ''));
   if (path === '/api/albums' && method === 'POST') return createAlbum(env, me, await body(req));
 
@@ -59,7 +61,19 @@ async function body(req: Request): Promise<Json> {
 
 // ───────── アルバム ─────────
 
-async function listAlbums(env: Env) {
+// 「1年前の今日」: 去年より前の、今日と同じ月日に撮った写真(新しい年から12枚まで)
+async function memories(env: Env) {
+  const today = todayJST();
+  const photos = (await env.DB.prepare(
+    `SELECT p.id, p.album_id, a.title AS album_title, p.kind, p.taken_at, p.thumb_key IS NOT NULL AS has_thumb
+     FROM photos p JOIN albums a ON a.id = p.album_id
+     WHERE p.status = 'ready' AND p.taken_at IS NOT NULL AND substr(p.taken_at, 6, 5) = ? AND substr(p.taken_at, 1, 4) < ?
+     ORDER BY p.taken_at DESC, p.id LIMIT 12`,
+  ).bind(today.slice(5, 10), today.slice(0, 4)).all<{ id: number; album_id: number; album_title: string; kind: string; taken_at: string; has_thumb: number }>()).results;
+  return { today, photos: photos.map((p) => ({ ...p, years_ago: Number(today.slice(0, 4)) - Number(p.taken_at.slice(0, 4)) })) };
+}
+
+async function listAlbums(env: Env, me: Member) {
   // 一覧のカードの 2×2 のプレビュー用に、アルバムごとに最初の4枚(表紙を決めていればそれが先)
   const firsts = (await env.DB.prepare(
     `SELECT album_id, id FROM (
@@ -79,10 +93,13 @@ async function listAlbums(env: Env) {
   return (await env.DB.prepare(
     `SELECT a.id, a.title, a.description, a.event_date, a.created_at, a.updated_at,
        (SELECT name FROM members WHERE id = a.created_by) AS created_by,
+       -- ほかの人が、最後に見たあとに写真を足したか(一覧の「新着」)
+       EXISTS (SELECT 1 FROM photos p WHERE p.album_id = a.id AND p.status = 'ready' AND p.uploaded_by <> ?
+         AND p.created_at > coalesce((SELECT viewed_at FROM album_views v WHERE v.album_id = a.id AND v.member_id = ?), '')) AS is_new,
        (SELECT count(*) FROM photos p WHERE p.album_id = a.id AND p.status = 'ready') AS photo_count,
        coalesce(a.cover_photo_id, (SELECT p.id FROM photos p WHERE p.album_id = a.id AND p.status = 'ready' ORDER BY p.id DESC LIMIT 1)) AS cover_id
      FROM albums a ORDER BY a.event_date IS NULL, a.event_date DESC, a.updated_at DESC, a.id DESC`,
-  ).all<any>()).results.map((a) => ({ ...a, preview_ids: preview.get(a.id) ?? [], uploaders: uploaders.get(a.id) ?? [] }));
+  ).bind(me.id, me.id).all<any>()).results.map((a) => ({ ...a, preview_ids: preview.get(a.id) ?? [], uploaders: uploaders.get(a.id) ?? [] }));
 }
 
 // アルバムの検索のうち、写真へのコメントの文で探す分(アルバムの名前・日付・上げた人は画面で絞る)
@@ -124,8 +141,15 @@ async function getAlbum(env: Env, me: Member, id: number) {
      FROM photos p WHERE p.album_id = ? AND p.status = 'ready'
      ORDER BY coalesce(p.taken_at, p.created_at), p.id`,
   ).bind(me.id, id).all()).results;
+  // 足あと: 見たことを残し、ほかに見た人を返す(新しい順)
+  await env.DB.prepare(`INSERT INTO album_views (album_id, member_id, viewed_at) VALUES (?, ?, datetime('now'))
+    ON CONFLICT (album_id, member_id) DO UPDATE SET viewed_at = excluded.viewed_at`).bind(id, me.id).run();
+  const viewers = (await env.DB.prepare(
+    `SELECT m.name, v.viewed_at FROM album_views v JOIN members m ON m.id = v.member_id WHERE v.album_id = ? AND v.member_id <> ? AND m.status = 'active' ORDER BY v.viewed_at DESC`,
+  ).bind(id, me.id).all<{ name: string; viewed_at: string }>()).results;
   return json({
     ...album,
+    viewers,
     can_edit: isParent(me) || album.created_by === me.id,
     photos: photos.map((p: any) => ({ ...p, can_delete: isParent(me) || p.uploaded_by === me.id })),
   });
