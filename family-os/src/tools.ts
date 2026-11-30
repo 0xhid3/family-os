@@ -17,6 +17,7 @@ import { reminderToolSpecs, reminderHandlers } from './reminder-tools';
 import { prefToolSpecs, prefHandlers } from './prefs';
 import { routineRunToolSpecs, routineRunHandlers, logCompletion, recentRunsByRoutine } from './routine-runs';
 import { schoolRunToolSpecs, schoolRunHandlers, afterEventChange } from './school-run';
+import { lineArchiveToolSpecs, lineArchiveHandlers } from './line-archive';
 import { hasPush, notify, notifySafe } from './notify';
 import { avatarUrl } from './member-avatar';
 
@@ -1203,3 +1204,5 @@ toolSpecs.push(...routineRunToolSpecs);
 Object.assign(handlers, routineRunHandlers);
 toolSpecs.push(...schoolRunToolSpecs);
 Object.assign(handlers, schoolRunHandlers);
+toolSpecs.push(...lineArchiveToolSpecs);
+Object.assign(handlers, lineArchiveHandlers);

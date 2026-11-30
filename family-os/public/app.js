@@ -532,6 +532,7 @@ const routes = {
   requests: viewRequests,
   rules: viewRules,
   mail: viewMail,
+  line: viewLine,
   routines: viewRoutines,
   baby: viewBaby,
   calendars: viewCalendars,
@@ -4912,6 +4913,144 @@ async function viewMail(main) {
   });
   wireMailActions($('#mails'));
   await load();
+}
+
+// ───────── LINE(家族のグループの会話。親だけ。src/line-archive.ts) ─────────
+const lineState = { q: '', who: '' };
+const LINE_KIND = { image: '写真', video: '動画', audio: '音声', file: 'ファイル' };
+// 会話の文: Markdown にはせず、改行とリンクだけ。長いものは「さらに表示」
+function chatText(t) {
+  const html = `<div class="fos-md fos-md--comment"><p>${linkify(esc(t)).replace(/\n/g, '<br>')}</p></div>`;
+  const long = t.length > 140 || t.split('\n').length > 5;
+  return long ? `<div class="fos-clamp">${html}</div><button class="fos-more" type="button" data-more>さらに表示</button>` : html;
+}
+function lineMedia(m) {
+  const src = `/api/line/media/${m.id}`;
+  if (!m.has_media) return `<div class="fos-post__quote fos-muted">${m.media_status === 'pending' ? `${LINE_KIND[m.type]}を LINE から取り出しています` : `${LINE_KIND[m.type]}は保存できませんでした`}${m.file_name ? `(${esc(m.file_name)})` : ''}</div>`;
+  if (m.type === 'image') return `<a class="fos-tile fos-linemsg__media" href="${src}" target="_blank" rel="noopener"><img src="${src}" alt="" loading="lazy"></a>`;
+  if (m.type === 'video') return `<video class="fos-linemsg__media" src="${src}" controls preload="metadata" playsinline></video>`;
+  if (m.type === 'audio') return `<audio src="${src}" controls preload="none"></audio>`;
+  return `<a class="fos-btn fos-btn--ghost fos-btn--sm" href="${src}?download=1">${svg('M12 4v11M7 10l5 5 5-5M5 20h14')}${esc(m.file_name || 'ファイル')}${m.size ? `(${fmtBytes(m.size)})` : ''}</a>`;
+}
+const lineRow = (m) => `<article class="fos-post fos-linemsg" data-id="${m.id}">
+    ${personAv(m.who)}
+    <div class="fos-post__body">
+      <div class="fos-post__meta"><strong>${esc(m.who)}</strong><span>· ${m.sent_at.slice(11, 16)}</span>${m.photo_id ? '<span class="fos-badge fos-badge--done">アルバムに入れた</span>' : ''}</div>
+      ${m.quoted ? `<div class="fos-post__quote">${esc(m.quoted.slice(0, 120))}</div>` : ''}
+      ${m.text ? chatText(m.text) : ''}
+      ${LINE_KIND[m.type] ? lineMedia(m) : ''}
+    </div>
+    <button class="fos-post__hide fos-linemsg__more" type="button" data-line-act="${m.id}" aria-label="この発言から">${svg('M6 12h.01M12 12h.01M18 12h.01')}</button>
+  </article>`;
+
+async function viewLine(main) {
+  main.innerHTML = `${pageHead('LINE', '家族のグループの会話。探したり、タスク・予定・買い物・アルバムにできます', '共通の機能')}
+    <div class="fos-dock">
+      <div class="fos-albumsearch fos-dock__q"><span class="fos-albumsearch__icon">${svg('M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5 20 20')}</span><input type="search" id="line-q" placeholder="会話を検索(言葉・ファイルの名前)" autocomplete="off" enterkeyhint="search" value="${esc(lineState.q)}"></div>
+      ${dockToggle(ICON_PERSON, 'line-who-sum', '話した人で絞る')}
+      <div class="fos-albumtools fos-dock__panel" id="line-tools"></div>
+    </div>
+    <div id="line-log"></div>
+    <div class="fos-feed__more"><button class="fos-btn fos-btn--ghost" id="line-more" hidden>前の会話を見る</button></div>`;
+  let msgs = [], next = null, seq = 0, people = [];
+  const paintTools = () => {
+    $('#line-tools').innerHTML = `<div class="fos-seg fos-seg--sm" id="line-who"><button class="${!lineState.who ? 'is-active' : ''}" data-v="">すべての人</button>${people.map((p) => `<button class="${lineState.who === p.who ? 'is-active' : ''}" data-v="${esc(p.who)}">${esc(p.who)}(${p.n})</button>`).join('')}</div>`;
+    $('#line-who-sum').textContent = lineState.who || 'すべての人';
+    $('#line-who').onclick = (e) => { const b = e.target.closest('button'); if (b) { lineState.who = b.dataset.v; paintTools(); load(false); } };
+  };
+  const paint = () => {
+    const days = [];
+    for (const m of msgs) { const d = m.sent_at.slice(0, 10); if (!days.length || days[days.length - 1].d !== d) days.push({ d, items: [] }); days[days.length - 1].items.push(m); }
+    $('#line-log').innerHTML = days.length ? days.map((g) => `<h2 class="fos-h4 fos-linelog__day">${md(g.d)}(${weekday(g.d)})</h2>
+      <section class="fos-card">${g.items.slice().reverse().map(lineRow).join('')}</section>`).join('')
+      : emptyState(lineState.q || lineState.who ? '当てはまる会話はありません' : 'まだ会話はありません。LINE の Webhook を家族OSに向けると、ここに残ります');
+    $('#line-more').hidden = !next;
+  };
+  const load = async (append) => {
+    const my = ++seq;
+    const qs = new URLSearchParams({ q: lineState.q, who: lineState.who });
+    if (append && next) qs.set('before', next);
+    const r = await apiJSON('GET', `/api/line?${qs}`);
+    if (my !== seq) return;
+    msgs = append ? msgs.concat(r.messages) : r.messages;
+    next = r.next;
+    paint();
+  };
+  let qTimer;
+  $('#line-q').addEventListener('input', (e) => { lineState.q = e.target.value; clearTimeout(qTimer); qTimer = setTimeout(() => load(false).catch((err) => toast(err.message, true)), 300); });
+  $('#line-more').onclick = () => load(true).catch((err) => toast(err.message, true));
+  $('#line-log').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-line-act]'); if (!b) return;
+    const m = msgs.find((x) => x.id === +b.dataset.lineAct); if (!m) return;
+    try { if (await lineAction(m)) paint(); } catch (err) { toast(err.message, true); }
+  });
+  people = await apiJSON('GET', '/api/line/people').catch(() => []);
+  paintTools();
+  await load(false);
+}
+
+// 発言から、タスク・予定・買い物・アルバムへ。変えたら true
+async function lineAction(m) {
+  const day = m.sent_at.slice(0, 10);
+  const text = (m.text ?? '').trim();
+  const from = `LINE ${m.who}(${md(day)} ${m.sent_at.slice(11, 16)}): ${text || LINE_KIND[m.type] || ''}`.slice(0, 2000);
+  const media = m.has_media && (m.type === 'image' || m.type === 'video');
+  const toAlbum = media && !m.photo_id;   // 写真・動画なら、アルバムに入れるのをいちばん上に
+  const choices = [
+    ...(toAlbum ? [{ value: 'album', label: 'アルバムに入れる', primary: true }] : []),
+    { value: 'task', label: 'タスクにする', primary: !toAlbum },
+    { value: 'event', label: '予定にする' },
+    ...(text ? [{ value: 'shop', label: '買い物に足す' }] : []),
+  ];
+  const pick = await askChoice(text ? `「${text.slice(0, 60)}${text.length > 60 ? '…' : ''}」から` : `${m.who}の${LINE_KIND[m.type] ?? '発言'}から`, choices);
+  if (pick === 'task') {
+    const title = await askText('やること', text.split('\n')[0].slice(0, 100)); if (!title) return false;
+    await api('add_task', { title, department: '暮らし', assignee: state.ctx.me.name, notes: from });
+    toast('タスクにしました');
+  } else if (pick === 'event') {
+    const title = await askText('予定の名前', text.split('\n')[0].slice(0, 100)); if (!title) return false;
+    const date = await askText('日付', day, { type: 'date' }); if (!date) return false;
+    await api('add_event', { title, department: '暮らし', starts_at: date, notes: from });
+    toast('予定にしました');
+  } else if (pick === 'shop') {
+    const v = await askText('買うもの(「、」で分けると別々に)', text.replace(/\n+/g, '、').slice(0, 200)); if (!v) return false;
+    const items = v.split(/[、,，]/).map((x) => x.trim()).filter(Boolean).slice(0, 20).map((name) => ({ name }));
+    if (!items.length) return false;
+    await api('add_shopping', { items });
+    toast(`買い物に${items.length}つ足しました`);
+  } else if (pick === 'album') {
+    return lineToAlbum(m);
+  }
+  return false;
+}
+
+async function lineToAlbum(m) {
+  const day = m.sent_at.slice(0, 10);
+  const albums = await apiJSON('GET', '/api/albums');
+  const near = [...albums.filter((a) => a.event_date === day), ...albums.filter((a) => a.event_date !== day)].slice(0, 3);
+  const pick = await askChoice('どのアルバムに入れますか', [
+    ...near.map((a, i) => ({ value: String(a.id), label: `${a.title}${a.event_date ? `(${md(a.event_date)})` : ''}`, primary: i === 0 })),
+    { value: 'new', label: '新しいアルバムを作る', primary: !near.length },
+  ]);
+  if (!pick) return false;
+  let albumId = +pick;
+  if (pick === 'new') {
+    const title = await askText('アルバムの名前', `${md(day)}のLINE`); if (!title) return false;
+    albumId = (await apiJSON('POST', '/api/albums', { title, event_date: day })).id;
+  }
+  toast('LINE から写真を移しています…');
+  const res = await fetch(`/api/line/media/${m.id}`);
+  if (!res.ok) throw new Error(`写真を読めませんでした(${res.status})`);
+  const blob = await res.blob();
+  const type = blob.type || (m.type === 'video' ? 'video/mp4' : 'image/jpeg');
+  const name = m.file_name || `line-${m.id}.${EXT[type] ?? (m.type === 'video' ? 'mp4' : 'jpg')}`;
+  // 撮った日時が分からないので、LINE で送られた日時にする(uploadOne が lastModified を日本時間にする)
+  const file = new File([blob], name, { type, lastModified: Date.parse(`${m.sent_at}+09:00`) });
+  const photoId = await uploadOne(albumId, file);
+  await apiJSON('POST', `/api/line/${m.id}/photo`, { photo_id: photoId });
+  m.photo_id = photoId;
+  toast('アルバムに入れました');
+  return true;
 }
 
 // ───────── アルバム ─────────
