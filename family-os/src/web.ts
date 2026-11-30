@@ -92,10 +92,12 @@ export async function sessionMember(env: Env, req: Request): Promise<Member | nu
 }
 
 // 別のサイトから送られた POST を断る(ログインさせる CSRF・ログアウトさせる CSRF を防ぐ)
-function crossSite(req: Request): boolean {
+export function crossSite(req: Request): boolean {
   const origin = req.headers.get('origin');
-  if (origin) return origin !== new URL(req.url).origin;
-  return req.headers.get('sec-fetch-site') === 'cross-site';
+  if (origin && origin !== 'null') return origin !== new URL(req.url).origin;
+  // Origin が「null」(Referrer-Policy: no-referrer のページからのフォームなど)か、ないときは、ブラウザの Sec-Fetch-Site で見る
+  const site = req.headers.get('sec-fetch-site');
+  return !!site && site !== 'same-origin' && site !== 'none';
 }
 
 // ログアウト。?all=1 なら、その人のすべての端末からログアウトする(なくした端末・人に触られた端末を締め出す)
@@ -152,10 +154,7 @@ export async function handleApi(req: Request, realEnv: Env, path: string, exec?:
 
   // 書き込みは同じオリジンからだけ受ける(Origin がないときは、ブラウザの Sec-Fetch-Site で、よそのサイトからでないことを確かめる)
   if (req.method !== 'GET' && req.method !== 'HEAD') {
-    const origin = req.headers.get('origin');
-    if (origin && origin !== new URL(req.url).origin) return Response.json({ error: 'forbidden' }, { status: 403 });
-    const site = req.headers.get('sec-fetch-site');
-    if (!origin && site && site !== 'same-origin' && site !== 'none') return Response.json({ error: 'forbidden' }, { status: 403 });
+    if (crossSite(req)) return Response.json({ error: 'forbidden' }, { status: 403 });
   }
 
   // 家族OSの名前とアイコンは、デモの中でも本物のものを使う(src/brand.ts)
@@ -204,14 +203,12 @@ export async function handleApi(req: Request, realEnv: Env, path: string, exec?:
   // ルーティンの頼み先と、家庭秘書のルール(管理者だけ。src/agent-target.ts)
   if (path === '/api/agent' || path.startsWith('/api/agent/')) {
     if (!isAdmin(me)) return Response.json({ error: '管理者だけが使えます' }, { status: 403 });
-    const origin = req.headers.get('origin');
-    if (req.method !== 'GET' && origin && origin !== new URL(req.url).origin) return Response.json({ error: 'forbidden' }, { status: 403 });
+    if (req.method !== 'GET' && crossSite(req)) return Response.json({ error: 'forbidden' }, { status: 403 });
     const r = await handleAgentApi(req, env, path);
     if (r) return r;
   }
   if (path.startsWith('/api/feed/')) {
-    const origin = req.headers.get('origin');
-    if (req.method !== 'GET' && origin && origin !== new URL(req.url).origin) return Response.json({ error: 'forbidden' }, { status: 403 });
+    if (req.method !== 'GET' && crossSite(req)) return Response.json({ error: 'forbidden' }, { status: 403 });
     const r = await handleFeedApi(req, env, me, path);
     if (r) return r;
   }
@@ -222,8 +219,7 @@ export async function handleApi(req: Request, realEnv: Env, path: string, exec?:
 
   const m = path.match(/^\/api\/tools\/([a-z_]+)$/);
   if (req.method === 'POST' && m) {
-    const origin = req.headers.get('origin');
-    if (origin && origin !== new URL(req.url).origin) return Response.json({ error: 'forbidden' }, { status: 403 });
+    if (crossSite(req)) return Response.json({ error: 'forbidden' }, { status: 403 });
     if (!(req.headers.get('content-type') ?? '').includes('application/json')) {
       return Response.json({ error: 'JSON で送ってください' }, { status: 415 });
     }

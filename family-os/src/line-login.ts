@@ -21,7 +21,7 @@
 
 import type { Env, Member } from './types';
 import { hashToken, newToken } from './mcp';
-import { clientHash, escapeHtml, page, readCookie, sessionMember } from './web';
+import { clientHash, crossSite, escapeHtml, page, readCookie, sessionMember } from './web';
 import { notifySafe } from './notify';
 import { brandInfo } from './brand';
 
@@ -102,8 +102,7 @@ export async function handleLineAuth(req: Request, env: Env, path: string): Prom
     }, { headers: { 'cache-control': 'no-store' } });
   }
   if (req.method === 'POST' && path === '/auth/line/grant/cancel') {
-    const origin = req.headers.get('origin');
-    if (origin && origin !== url.origin) return Response.json({ error: 'forbidden' }, { status: 403 });
+    if (crossSite(req)) return Response.json({ error: 'forbidden' }, { status: 403 });
     const raw = readCookie(req, GRANT_COOKIE);
     if (raw) await env.DB.prepare(`DELETE FROM line_grants WHERE id_hash = ?`).bind(await hashToken(raw)).run();
     return Response.json({ ok: true }, { headers: { 'set-cookie': cookie(GRANT_COOKIE, '', 0) } });
