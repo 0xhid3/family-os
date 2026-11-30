@@ -11,6 +11,7 @@
 import type { Env } from './types';
 import { describeNow } from './time';
 import { SCHOOL_RUN_RULES } from './school-run';
+import { issueRunToken } from './mcp';
 
 export type AgentTarget = { name: string; url: string; key: string; source: 'settings' | 'secret' };
 type Rule = { section: string; rules: string; sent_at?: string | null };
@@ -59,10 +60,18 @@ export async function agentRulesText(env: Env): Promise<string> {
   return rules.length ? '\n\n家庭秘書のルール:\n' + rules.map((r) => `【${r.section}】\n${r.rules}`).join('\n') : '';
 }
 
-// 頼み先に本文を送る。うまくいかなければ例外
-export async function postToAgent(env: Env, body: unknown): Promise<void> {
+// 頼み先に本文を送る。うまくいかなければ例外。
+// acting_as がある依頼には、1回の依頼の鍵(run_token。6時間)を付け、手順にも入れる(家族OSはこれで、だれとして動くかを確かめる)
+export async function postToAgent(env: Env, body: Record<string, unknown>): Promise<void> {
   const t = await agentTarget(env);
   if (!t) throw new Error('頼み先(Webhook の URL と鍵)がありません');
+  if (typeof body.acting_as === 'string') {
+    const token = await issueRunToken(env, body.acting_as, String(body.type ?? 'agent'));
+    if (token) {
+      body = { ...body, run_token: token };
+      if (typeof body.instructions === 'string') body.instructions += `\n家族OSの MCP の道具を呼ぶときは、どれにも run_token: "${token}" を入れる(この依頼のあいだだけ使える)。`;
+    }
+  }
   const res = await fetch(t.url, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${t.key}` },

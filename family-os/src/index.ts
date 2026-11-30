@@ -6,7 +6,7 @@ import { runDueReminders, runMorning } from './notify';
 import { runBabyNudges } from './baby-rhythm';
 import { dispatchDueRoutines, sendRulesToGrok } from './grok-webhook';
 import { importData } from './importer';
-import { handleMcp, issueToken } from './mcp';
+import { handleMcp, issueToken, setClientIdentity } from './mcp';
 import { ToolError } from './tools';
 import { handleApi, handleLogin, handleLogout } from './web';
 import { handlePasskey } from './passkey';
@@ -76,6 +76,10 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
         }
         if (req.method === 'POST' && url.pathname === '/admin/mcp-token') {
           return Response.json(await issueToken(env, await req.json()));
+        }
+        if (req.method === 'POST' && url.pathname === '/admin/mcp-client') {
+          // 代理のトークンの確かめ方を変える({ client, identity: 'line' | 'name' })。line にすると、LINE の userId か依頼の鍵がない呼び出しを断る
+          return Response.json(await setClientIdentity(env, await req.json()));
         }
         if (req.method === 'POST' && url.pathname === '/admin/grok-rules') {
           // 家庭秘書(Grok)のルールに足してほしいことを、Grok の Webhook で送る。既定は送り・お迎えのルール
