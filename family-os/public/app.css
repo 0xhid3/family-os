@@ -656,6 +656,9 @@ dialog.fos-cropdlg { box-sizing: border-box; width: min(360px, calc(100% - 24px)
 .fos-tl__cap.is-slept { right: 14px; background: var(--indigo); }
 .fos-tl__cap.is-eat { right: 4px; background: color-mix(in srgb, var(--orange) 60%, transparent); }
 .fos-tl__cap.is-eat.is-range { background: color-mix(in srgb, var(--orange) 20%, transparent); }
+/* 食べた時刻のドット(お腹すく頃の列に重ねる) */
+.fos-tl__dot { position: absolute; width: 8px; height: 8px; border-radius: 50%; }
+.fos-tl__dot.is-ate { right: 3px; background: var(--orange); box-shadow: 0 0 0 1.5px var(--layer); }
 .fos-tl__now { position: absolute; left: var(--gut); right: 0; z-index: 2; height: 0; border-top: 1.5px solid var(--red); pointer-events: none; }
 .fos-tl__now::before { content: ''; position: absolute; left: -4px; top: -4.75px; width: 8px; height: 8px; border-radius: 50%; background: var(--red); }
 .fos-tl__now span { position: absolute; left: calc(var(--gut) * -1 + 6px); top: 0; transform: translateY(-50%); white-space: nowrap; text-shadow: -1.5px 0 var(--layer), 1.5px 0 var(--layer), 0 -1.5px var(--layer), 0 1.5px var(--layer), -1px -1px var(--layer), 1px -1px var(--layer), -1px 1px var(--layer), 1px 1px var(--layer); font-style: normal; color: var(--red); font-size: 10.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -787,6 +790,7 @@ dialog.fos-cropdlg { box-sizing: border-box; width: min(360px, calc(100% - 24px)
   .fos-tl__cap.is-usual { right: 11px; }
   .fos-tl__cap.is-slept { right: 11px; }
   .fos-tl__cap.is-eat { right: 3px; }
+  .fos-tl__dot.is-ate { right: 2px; width: 7px; height: 7px; }
   .fos-tl__now span { left: calc(var(--gut) * -1 + 2px); font-size: 9.5px; }
   .fos-tl__item > .fos-blist__row { padding-left: 8px; }
   .fos-babytabs { margin-bottom: 10px; }
