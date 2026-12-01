@@ -4,6 +4,7 @@ import { morningDigest } from './reminders';
 import { syncRunInvites, SCHOOL_RUN_RULES } from './school-run';
 import { runDueReminders, runMorning } from './notify';
 import { runOverdueTasks } from './task-notify';
+import { processPoppins } from './poppins';
 import { runBabyNudges } from './baby-rhythm';
 import { dispatchDueRoutines, sendRulesToGrok } from './grok-webhook';
 import { importData } from './importer';
@@ -115,8 +116,10 @@ export default {
   },
 
   // 家族メール(Cloudflare Email Routing から届く)
-  async email(message: ForwardableEmailMessage, env: Env) {
+  async email(message: ForwardableEmailMessage, env: Env, ctx: ExecutionContext) {
     await handleEmail(message, env);
+    // ポピンズの日誌のメールなら、すぐ読みに行く(src/poppins.ts)
+    ctx.waitUntil(processPoppins(env).then((r) => { if (r.saved || r.skipped) console.log('poppins', JSON.stringify(r)); }).catch((e) => console.error('poppins failed', e)));
   },
 
   async scheduled(ev: ScheduledController, env: Env, ctx: ExecutionContext) {
@@ -135,6 +138,8 @@ export default {
       // 送り・お迎えの招待を、担当の会社のカレンダーへ(src/school-run.ts)
       ctx.waitUntil(syncRunInvites(env).then((r) => { if (r.sent || r.cancelled || r.failed) console.log('run invites', JSON.stringify(r)); }));
       // LINE から取り出せていない写真・動画をやり直す(src/line-archive.ts)
+      // 読めていない保育園(ポピンズ)の日誌を読み直す(src/poppins.ts)
+      ctx.waitUntil(processPoppins(env).then((r) => { if (r.saved) console.log('poppins', r.saved); }).catch((e) => console.error('poppins failed', e)));
       ctx.waitUntil(retryLineMedia(env).then((r) => { if (r.ready) console.log('line media', r.ready); }).catch((e) => console.error('line media retry failed', e)));
       return;
     }

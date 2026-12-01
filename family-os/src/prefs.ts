@@ -25,6 +25,7 @@ export const NOTIFY_KINDS: { kind: string; label: string; note: string; def: Not
   { kind: 'request_decided', label: '申請の結果', note: '自分の申請が承認・却下されたとき', def: 'push' },
   { kind: 'request', label: '申請', note: '家族が申請を出したとき', def: 'push', parentOnly: true },
   { kind: 'mail', label: 'メール', note: '家族のアドレスにメールが届いたとき', def: 'push', parentOnly: true },
+  { kind: 'nursery', label: '保育園の日誌', note: 'ポピンズのメモリーを読み取れなかったとき(ログインできない・ID とパスワードがまだない)', def: 'push', parentOnly: true },
   { kind: 'member_pending', label: '家族の登録', note: '知らない人が LINE で登録を求めたとき', def: 'push', parentOnly: true },
   { kind: 'routine_dispatch_failed', label: 'ルーティンの失敗', note: 'ルーティンを頼み先(Grok など)に頼めなかったとき', def: 'push', adminOnly: true },
 ];
