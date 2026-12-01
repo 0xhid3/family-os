@@ -13,10 +13,11 @@ import { kidSavingsToolSpecs, kidSavingsHandlers } from './kid-savings';
 import { featureRequestToolSpecs, featureRequestHandlers } from './feature-requests';
 import { insightActionToolSpecs, insightActionHandlers, DISMISS_REASONS } from './insight-actions';
 import { mailNoteToolSpecs, mailNoteHandlers, mailNotes } from './mail-notes';
+import { nurseryToolSpecs, nurseryHandlers } from './nursery-import';
 import { minutesDraftToolSpecs, minutesDraftHandlers } from './minutes-audio';
 import { reminderToolSpecs, reminderHandlers } from './reminder-tools';
 import { prefToolSpecs, prefHandlers } from './prefs';
-import { routineRunToolSpecs, routineRunHandlers, logCompletion, recentRunsByRoutine } from './routine-runs';
+import { routineRunToolSpecs, routineRunHandlers, logCompletion, recentRunsByRoutine, runRoutineNow } from './routine-runs';
 import { schoolRunToolSpecs, schoolRunHandlers, afterEventChange } from './school-run';
 import { lineArchiveToolSpecs, lineArchiveHandlers } from './line-archive';
 import { hasPush, notify, notifySafe } from './notify';
@@ -571,12 +572,9 @@ const handlers: Record<string, Handler> = {
     if (a.run_now) {
       f.run_now = 1; f.enabled = 1;
       if (!f.next_run_on || String(f.next_run_on) > todayJST()) f.next_run_on = todayJST();
-      // 今日すでに頼んだものも、もう一度頼めるようにする
-      const key = `grok_dispatch:${todayJST()}`;
-      const sent: number[] = JSON.parse((await ctx.env.DB.prepare(`SELECT value FROM settings WHERE key = ?`).bind(key).first<{ value: string }>())?.value ?? '[]');
-      if (sent.includes(Number(a.id))) await ctx.env.DB.prepare(`UPDATE settings SET value = ? WHERE key = ?`).bind(JSON.stringify(sent.filter((x) => x !== Number(a.id))), key).run();
     }
     if (Object.keys(f).length) await update(ctx.env, 'routines', a.id, f);
+    if (a.run_now) await runRoutineNow(ctx.env, Number(a.id));   // 今日すでに頼んだものも、もう一度頼めるようにする
     return { ok: true, next_run_on: (f.next_run_on as string) ?? cur.next_run_on };
   },
 
@@ -1210,6 +1208,8 @@ toolSpecs.push(...insightActionToolSpecs);
 Object.assign(handlers, insightActionHandlers);
 toolSpecs.push(...mailNoteToolSpecs);
 Object.assign(handlers, mailNoteHandlers);
+toolSpecs.push(...nurseryToolSpecs);
+Object.assign(handlers, nurseryHandlers);
 toolSpecs.push(...minutesDraftToolSpecs);
 Object.assign(handlers, minutesDraftHandlers);
 toolSpecs.push(...reminderToolSpecs);

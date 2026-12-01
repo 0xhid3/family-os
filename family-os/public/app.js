@@ -5629,7 +5629,7 @@ async function viewAlbums(main) {
   await load();
 }
 
-// 撮ったときの子どもの年齢(「瑛音 1歳3か月」)。その日に生まれていない子は出さない
+// 撮ったときの子どもの年齢(「陽菜 1歳3か月」)。その日に生まれていない子は出さない
 function ageOn(birth, day) {
   const [by, bm, bd] = birth.split('-').map(Number), [ty, tm, td] = day.split('-').map(Number);
   const months = (ty - by) * 12 + (tm - bm) - (td < bd ? 1 : 0);

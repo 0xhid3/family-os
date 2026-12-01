@@ -1,3 +1,5 @@
+import { parseMemory } from './nursery-import';
+import { runRoutineNow } from './routine-runs';
 import type { Env, Member } from './types';
 import { notifySafe } from './notify';
 import { seal, unseal, boxReady, type Sealed } from './secret-box';
@@ -175,11 +177,22 @@ export async function processPoppins(env: Env, loggedIn?: Jar): Promise<{ saved:
       await env.PHOTOS.put(`${prefix}index.html`, memo.html, { httpMetadata: { contentType: 'text/html; charset=utf-8' }, customMetadata: { url: memo.url, day: r.day ?? '' } });
       await env.DB.prepare(`UPDATE nursery_memories SET status = 'saved', raw_key = ?, error = NULL, tries = tries + 1, fetched_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`).bind(prefix, r.id).run();
       saved++;
+      await queueImport(env, r, memo.html).catch((e) => console.error('nursery parse', e));
     } catch (e) {
       await bump(env, r, e instanceof Error ? e.message : String(e));
     }
   }
   return { saved };
+}
+
+// 読んだページの「ナーサリーより」を読み取ってしまい、育児記録に入れるルーティン(手順に get_nursery_memories があるもの)を今すぐ回す。
+// 入れ方はルーティンの手順に書く(家族が画面で直せるように)。src/nursery-import.ts
+async function queueImport(env: Env, r: { id: number; day: string | null }, html: string) {
+  const m = r.day ? parseMemory(html, r.day) : null;
+  if (!m) return;   // 園の欄がまだ空・日付が分からない(ページはしまってある)
+  await env.DB.prepare(`UPDATE nursery_memories SET data = ? WHERE id = ?`).bind(JSON.stringify(m), r.id).run();
+  const ids = (await env.DB.prepare(`SELECT id FROM routines WHERE enabled = 1 AND instructions LIKE '%get_nursery_memories%'`).all<{ id: number }>()).results;
+  for (const x of ids) await runRoutineNow(env, x.id);
 }
 
 async function bump(env: Env, r: { id: number; tries: number }, error: string) {
