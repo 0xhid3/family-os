@@ -4902,7 +4902,7 @@ async function viewMail(main) {
   $('#mails').addEventListener('click', (e) => {
     const b = e.target.closest('[data-open]'); if (!b) return;
     openId = +b.dataset.open; mark();
-    openMailPanel(openId, { onChange: load, onClose: () => { openId = null; mark(); } });
+    openMailSheet(openId, { onChange: load, onClose: () => { openId = null; mark(); } });
   });
   await load();
 }
@@ -4912,36 +4912,32 @@ const mailTime = (s) => (s.includes('T') ? s : `${s.replace(' ', 'T')}Z`);
 // URL は短くせず全部出す(どこへ行くリンクか、押す前に確かめられるように)
 const mailBody = (t) => esc(String(t ?? '').replace(/\r\n?/g, '\n').replace(/[ \t　]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim())
   .replace(/https:\/\/[!#-&*-;=?-~]+/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
-// ───────── メールを開く(タスクと同じく右から開く) ─────────
-async function openMailPanel(id, { onChange, onClose } = {}) {
-  document.querySelector('.fos-panel')?.remove(); document.querySelector('.fos-panel-scrim')?.remove();
-  const scrim = document.createElement('div'); scrim.className = 'fos-panel-scrim';
-  const panel = document.createElement('aside'); panel.className = 'fos-panel'; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', 'メール');
-  panel.innerHTML = `<div class="fos-skel-pad">${skel('lines', 6)}</div>`;
-  document.body.append(scrim, panel);
-  void panel.offsetWidth;   // いったん描いてから開く(アニメーションのため)
-  scrim.classList.add('is-open'); panel.classList.add('is-open');
-  const close = () => { panel.classList.remove('is-open'); scrim.classList.remove('is-open'); setTimeout(() => { panel.remove(); scrim.remove(); }, 200); document.removeEventListener('keydown', onKey); onClose?.(); };
-  const onKey = (e) => { if (e.key === 'Escape') close(); };
-  document.addEventListener('keydown', onKey);
-  scrim.onclick = close;
+// ───────── メールを開く(育児記録の「記録する」と同じシート。スマホでは下から出る) ─────────
+async function openMailSheet(id, { onChange, onClose } = {}) {
+  const dlg = document.createElement('dialog');
+  dlg.className = 'fos-modal fos-modal--wide fos-sheet fos-mailview';
+  dlg.setAttribute('aria-label', 'メール');
+  dlg.innerHTML = `<div class="fos-skel-pad">${skel('lines', 6)}</div>`;
+  document.body.appendChild(dlg);
+  dlg.addEventListener('close', () => { dlg.remove(); onClose?.(); });
+  dlg.addEventListener('click', (e) => { if (e.target === dlg || e.target.closest('[data-close]')) dlg.close(); });
+  dlg.showModal();
   let m;
-  try { m = await api('get_mail', { id }); } catch (err) { panel.innerHTML = `<div class="fos-notice fos-notice--error">${esc(err.message)}</div>`; return; }
-  if (!panel.isConnected) return;   // 読んでいるあいだに別のメールを開いた
+  try { m = await api('get_mail', { id }); } catch (err) { dlg.innerHTML = `<div class="fos-notice fos-notice--error">${esc(err.message)}</div>`; return; }
+  if (!dlg.open) return;
   const at = new Date(mailTime(m.received_at)).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' });
-  panel.innerHTML = `
-    <div class="fos-panel__top"><span class="fos-muted">${deptChip(m.department)}</span><button class="fos-iconbtn" data-close aria-label="閉じる">${svg('M7 7l10 10M17 7 7 17')}</button></div>
-    <h2 class="fos-panel__title">${esc(m.subject || '(件名なし)')}</h2>
+  dlg.innerHTML = `
+    <div class="fos-cardhead"><span class="fos-muted">${deptChip(m.department)}</span><button class="fos-iconbtn" type="button" data-close aria-label="閉じる">${svg('M6 6l12 12M18 6 6 18')}</button></div>
+    <h2 class="fos-h3 fos-mailview__subj">${esc(m.subject || '(件名なし)')}</h2>
     <div class="fos-mailview__from">
       ${avatar(m.department)}
       <div class="fos-mailview__who"><div><strong>${esc(m.from_name || m.service || m.from_address)}</strong> <span class="fos-muted">&lt;${esc(m.from_address)}&gt;</span></div>
         <div class="fos-muted">${m.to_address ? `宛先 ${esc(m.to_address)} · ` : ''}${esc(at)}</div></div>
     </div>
     ${m.due_hint ? `<div class="fos-post__quote">期限らしい日付 ${when(m.due_hint)}</div>` : ''}
-    <div class="fos-panel__props">${mailActions(m.id, m.task_id ? 'task' : m.status)}</div>
+    <div class="fos-mailview__acts">${mailActions(m.id, m.task_id ? 'task' : m.status)}</div>
     <div class="fos-mailview__body">${mailBody(m.body_text) || '<span class="fos-muted">本文はありません</span>'}</div>`;
-  panel.querySelector('[data-close]').onclick = close;
-  wireMailActions(panel, onChange);
+  wireMailActions(dlg, onChange);
 }
 
 // ───────── LINE(家族のグループの会話。親だけ。src/line-archive.ts) ─────────
