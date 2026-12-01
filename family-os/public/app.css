@@ -499,7 +499,7 @@ a.fos-account__item { color: var(--text); text-decoration: none; }
 .fos-rule__body { margin: 0; color: var(--body); white-space: pre-wrap; }
 
 /* ───────── メール ───────── */
-/* メールの一覧(1行ずつ押すと右に開く)と、開いた中身 */
+/* メールの一覧(1行ずつ押すと下からシートで開く)と、開いた中身 */
 .fos-mailrow { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 12px; width: 100%; padding: 14px 24px; border: 0; border-bottom: 1px solid var(--border); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: background 0.12s; }
 .fos-mailrow:last-child { border-bottom: 0; }
 .fos-mailrow:first-child { border-radius: 18px 18px 0 0; }
@@ -514,6 +514,9 @@ a.fos-account__item { color: var(--text); text-decoration: none; }
 .fos-mailrow__when { flex: none; margin-left: auto; padding-left: 8px; color: var(--text2); font-size: 12px; }
 .fos-mailrow__subj { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; line-height: 1.55; }
 .fos-mailrow__snip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text2); font-size: 13px; }
+.fos-mailview .fos-cardhead { margin-bottom: 6px; }
+.fos-mailview__subj { margin: 0 0 12px; line-height: 1.45; }
+.fos-mailview__acts { padding-bottom: 14px; border-bottom: 1px solid var(--border); }
 .fos-mailview__from { display: flex; gap: 12px; align-items: center; margin-bottom: 14px; font-size: 13.5px; line-height: 1.5; }
 .fos-mailview__who { min-width: 0; overflow-wrap: anywhere; }
 .fos-mailview__from + .fos-post__quote { margin: 0 0 14px; }
@@ -865,7 +868,7 @@ dialog.fos-cropdlg { box-sizing: border-box; width: min(360px, calc(100% - 24px)
   .fos-blist__row .fos-bicon { width: 22px; height: 22px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 70%, #000 30%); }
   .fos-blist__row .fos-bicon svg { width: 13px; height: 13px; }
   .fos-blist__detail { font-size: 11.5px; }
-  dialog.fos-sheet {
+  dialog.fos-sheet, dialog.fos-sheet.fos-modal--wide {   /* 広いダイアログもスマホでは下からのシートにする */
     width: 100%; max-width: 100%; max-height: 80vh; margin: auto 0 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
     border-radius: 20px 20px 0 0; overflow-y: auto;
   }
