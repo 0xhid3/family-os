@@ -562,6 +562,7 @@ async function route() {
     else if (head === 'albums' && /^\d+$/.test(arg ?? '')) await viewAlbum(main, Number(arg), Number(path.split('/')[2]) || null);
     else if (head === 'albums') await viewAlbums(main);
     else if (head === 'mail' && arg === 'poppins') { await viewMail(main); if (seq === routeSeq) $('#mail-poppins')?.click(); }
+    else if (head === 'mail' && /^\d+$/.test(arg ?? '')) { await viewMail(main); if (seq === routeSeq) openMailSheet(Number(arg), { onClose: () => { if (location.hash === `#/mail/${arg}`) history.replaceState(null, '', '#/mail'); } }); }
     else await (routes[head] ?? viewHome)(main);
   } catch (e) {
     if (seq !== routeSeq) return;   // もう次の画面に移っている
@@ -1069,12 +1070,18 @@ async function openThread(post) {
   box.hidden = false;
   folded?.setAttribute('hidden', '');
   post.classList.add('has-replies');
+  mountThread(box, post.dataset.th, {
+    onCount: (n) => { const label = post.querySelector('.fos-post__cbtn--cmt span'); if (label) label.textContent = n || ''; if (folded) folded.innerHTML = ''; },
+  });
+}
+// コメント欄(th)を box に描く(タイムラインの投稿・メールのメモ)。書くと、家庭秘書に返信を頼んだときは届くまで待つ
+// placeholder・submit は欄の文言、onCount は書いたあとのコメントの数、focus は空のときに書く欄へ入るか
+async function mountThread(box, th, { placeholder = '返信を書く', submit = '返信', onCount, focus = true } = {}) {
   box.innerHTML = skel('rows', 2);
-  const th = post.dataset.th;
   const paint = (cs, waiting = false) => {
     box.innerHTML = `${cs.map((c) => replyRow({ by: c.by, body: c.body, at: c.created_at })).join('')}
       ${waiting ? `<div class="fos-reply fos-reply--typing">${personAv(SECRETARY)}<div class="fos-reply__body"><div class="fos-post__meta"><strong>${SECRETARY}</strong></div><div class="fos-reply__text"><span class="fos-typing"><i></i><i></i><i></i></span>返信を考えています</div></div></div>` : ''}
-      <form class="fos-reply fos-reply--form">${personAv(state.ctx?.me?.name)}<div class="fos-reply__body fos-thread__form"><textarea name="body" rows="1" required placeholder="返信を書く"></textarea><button class="fos-btn fos-btn--primary fos-btn--sm">返信</button></div></form>`;
+      <form class="fos-reply fos-reply--form">${personAv(state.ctx?.me?.name)}<div class="fos-reply__body fos-thread__form"><textarea name="body" rows="1" required placeholder="${esc(placeholder)}"></textarea><button class="fos-btn fos-btn--primary fos-btn--sm">${esc(submit)}</button></div></form>`;
     const form = box.querySelector('form');
     const ta = form.body;
     ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = `${ta.scrollHeight}px`; });
@@ -1086,10 +1093,8 @@ async function openThread(post) {
       try {
         const res = await postThreadComment(th, body);
         const next = await threadComments(th);
-        const count = (n) => { const label = post.querySelector('.fos-post__cbtn--cmt span'); if (label) label.textContent = n || ''; };
         paint(next, !!res?.secretary);
-        count(next.length);
-        if (folded) folded.innerHTML = '';
+        onCount?.(next.length);
         // 家庭秘書に返信を頼んだときは、届くまで(長くて3分)ときどき見に行く
         if (res?.secretary) {
           const until = Date.now() + 180000;
@@ -1097,14 +1102,14 @@ async function openThread(post) {
             if (!box.isConnected || box.hidden) return;
             const cs = await threadComments(th).catch(() => null);
             const got = cs && cs.slice(next.length).some((c) => c.by === SECRETARY);
-            if (got || Date.now() > until) { if (cs) { paint(cs); count(cs.length); } return; }
+            if (got || Date.now() > until) { if (cs) { paint(cs); onCount?.(cs.length); } return; }
             setTimeout(poll, 5000);
           };
           setTimeout(poll, 5000);
         }
       } catch (err) { form.querySelector('button').disabled = false; toast(err.message, true); }
     };
-    if (!cs.length) ta.focus();
+    if (!cs.length && focus) ta.focus();
   };
   try { paint(await threadComments(th)); } catch (err) { box.innerHTML = `<p class="fos-muted">${esc(err.message)}</p>`; }
 }
@@ -5110,8 +5115,12 @@ async function openMailSheet(id, { onChange, onClose } = {}) {
     </div>
     ${m.due_hint ? `<div class="fos-post__quote">期限らしい日付 ${when(m.due_hint)}</div>` : ''}
     <div class="fos-mailview__acts">${mailActions(m.id, m.task_id ? 'task' : m.status)}</div>
-    <div class="fos-mailview__body">${mailBody(m.body_text) || '<span class="fos-muted">本文はありません</span>'}</div>`;
+    <div class="fos-mailview__body">${mailBody(m.body_text) || '<span class="fos-muted">本文はありません</span>'}</div>
+    <h3 class="fos-panel__h">メモ <span class="fos-muted">家庭秘書が返信します</span></h3>
+    <div class="fos-post__thread fos-thread--flat fos-mailview__notes"></div>`;
   wireMailActions(dlg, onChange);
+  // メモ: タイムラインのメールの投稿のコメント欄と同じ。書くと家庭秘書が返信する(src/mail-notes.ts)
+  mountThread($('.fos-mailview__notes', dlg), `feed:mail_received:${m.id}`, { placeholder: 'メモを残す', submit: '残す', focus: false });
 }
 
 // ───────── LINE(家族のグループの会話。親だけ。src/line-archive.ts) ─────────

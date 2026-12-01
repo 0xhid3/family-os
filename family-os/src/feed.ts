@@ -44,7 +44,7 @@ export async function annotate(env: Env, rows: Row[], meId: number): Promise<voi
   const f = [...by.feed].map((s) => { const j = s.lastIndexOf(':'); return [s.slice(0, j), Number(s.slice(j + 1))] as const; });
   if (f.length) q.push({
     k: 'feed',
-    sql: `SELECT c.item_type || ':' || c.item_id AS x, c.body, c.created_at AS at, m.name AS by FROM feed_comments c LEFT JOIN members m ON m.id = c.member_id
+    sql: `SELECT c.item_type || ':' || c.item_id AS x, c.body, c.created_at AS at, COALESCE(c.author, m.name) AS by FROM feed_comments c LEFT JOIN members m ON m.id = c.member_id
           WHERE ${f.map(() => '(c.item_type = ? AND c.item_id = ?)').join(' OR ')} ORDER BY c.id`,
     binds: f.flat(),
   });
@@ -124,7 +124,7 @@ async function itemOf(env: Env, th: string): Promise<Item | null> {
     r = await env.DB.prepare(ITEM_SQL[type]).bind(id).first<R>();
   }
   if (!r) return { owners: [], title: '投稿', url: '#/' };
-  return { owners: own(r), title: r.title ?? '投稿', url: r.album ? `#/albums/${r.album}` : '#/' };
+  return { owners: own(r), title: r.title ?? '投稿', url: r.album ? `#/albums/${r.album}` : type === 'mail_received' ? `#/mail/${id}` : '#/' };
 }
 // 知らせる相手は、いる家族のうち: 親・もとを作った人・これまでコメントした人(本人は除く)
 async function recipients(env: Env, me: Member, th: string, extra: number[]): Promise<number[]> {
@@ -146,7 +146,9 @@ export async function notifyThreadComment(env: Env, me: Member, th: string, body
     const it = await itemOf(env, th);
     if (!it) return;
     const to = await recipients(env, me, th, it.owners);
-    await notifySafe(env, to, { kind: 'comment', title: `${me.id ? `${me.name}さん` : me.name}がコメント: ${it.title}`.slice(0, 120), body, url: it.url, key: `comment:${th}:${commentId}` });
+    // メールへのコメントは「メモ」と呼び、家庭秘書が書いたものは「返信」(src/mail-notes.ts)
+    const verb = !th.startsWith('feed:mail_received:') ? 'コメント' : me.id ? 'メモ' : '返信';
+    await notifySafe(env, to, { kind: 'comment', title: `${me.id ? `${me.name}さん` : me.name}が${verb}: ${it.title}`.slice(0, 120), body, url: it.url, key: `comment:${th}:${commentId}` });
   } catch (e) { console.error('notifyThreadComment', e); }
 }
 // いいねは、もとを作った人にだけ知らせる(同じ人の同じ投稿へのいいねは1回だけ)
@@ -175,13 +177,13 @@ async function parseFeedThread(env: Env, me: Member, th: unknown): Promise<{ typ
   return { type: m[1], id: Number(m[2]) };
 }
 
-export async function handleFeedApi(req: Request, env: Env, me: Member, path: string): Promise<Response | null> {
+export async function handleFeedApi(req: Request, env: Env, me: Member, path: string, defer?: (p: Promise<unknown>) => void): Promise<Response | null> {
   const bad = (msg: string, status = 400) => Response.json({ error: msg }, { status });
   if (path === '/api/feed/comments' && req.method === 'GET') {
     const t = await parseFeedThread(env, me, new URL(req.url).searchParams.get('th'));
     if (!t) return bad('コメント欄が見つかりません', 404);
     const rows = (await env.DB.prepare(
-      `SELECT c.id, c.body, c.created_at, m.name AS by FROM feed_comments c LEFT JOIN members m ON m.id = c.member_id WHERE c.item_type = ? AND c.item_id = ? ORDER BY c.id`,
+      `SELECT c.id, c.body, c.created_at, COALESCE(c.author, m.name) AS by FROM feed_comments c LEFT JOIN members m ON m.id = c.member_id WHERE c.item_type = ? AND c.item_id = ? ORDER BY c.id`,
     ).bind(t.type, t.id).all()).results;
     return Response.json({ comments: rows });
   }
@@ -191,6 +193,13 @@ export async function handleFeedApi(req: Request, env: Env, me: Member, path: st
     if (!t) return bad('コメント欄が見つかりません', 404);
     const body = String(b.body ?? '').trim().slice(0, 4000);
     if (!body) return bad('コメントを入れてください');
+    // メールへのメモは、家庭秘書に返信を頼む(src/mail-notes.ts)
+    if (t.type === 'mail_received') {
+      // 読み込みの輪(feed → mail-notes → agent-target → mcp → tools → mail-notes)を作らないよう、ここで読む
+      const { addMailNote } = await import('./mail-notes');
+      try { return Response.json(await addMailNote(env, me, t.id, body, { via: 'web', defer })); }
+      catch (e) { return bad(e instanceof Error ? e.message : String(e)); }
+    }
     const r = await env.DB.prepare(`INSERT INTO feed_comments (item_type, item_id, member_id, body) VALUES (?, ?, ?, ?) RETURNING id`)
       .bind(t.type, t.id, me.id, body).first<{ id: number }>();
     await notifyThreadComment(env, me, String(b.th), body, r!.id);

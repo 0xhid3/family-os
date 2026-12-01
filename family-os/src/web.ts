@@ -217,7 +217,7 @@ export async function handleApi(req: Request, realEnv: Env, path: string, exec?:
   }
   if (path.startsWith('/api/feed/')) {
     if (req.method !== 'GET' && crossSite(req)) return Response.json({ error: 'forbidden' }, { status: 403 });
-    const r = await handleFeedApi(req, env, me, path);
+    const r = await handleFeedApi(req, env, me, path, exec ? (p) => exec.waitUntil(p) : undefined);
     if (r) return r;
   }
   if (req.method === 'GET' && path === '/api/timeline') {
