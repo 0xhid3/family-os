@@ -178,7 +178,7 @@ export async function handleApi(req: Request, realEnv: Env, path: string, exec?:
   }
 
   if (path.startsWith('/api/albums') || path.startsWith('/api/photos')) {
-    const res = await handleAlbumApi(req, env, me, path);
+    const res = await handleAlbumApi(req, env, me, path, exec ? (p) => exec.waitUntil(p) : undefined);
     if (res) return res;
   }
   if (path === '/api/line' || path.startsWith('/api/line/')) {

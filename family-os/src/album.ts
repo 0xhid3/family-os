@@ -19,7 +19,7 @@ const json = (data: unknown, status = 200) => Response.json(data, { status });
 const err = (message: string, status = 400) => json({ error: message }, status);
 const isParent = (m: Member) => m.role === 'parent';
 
-export async function handleAlbumApi(req: Request, env: Env, me: Member, path: string): Promise<Response | null> {
+export async function handleAlbumApi(req: Request, env: Env, me: Member, path: string, defer?: (p: Promise<unknown>) => void): Promise<Response | null> {
   const method = req.method;
   let m: RegExpMatchArray | null;
 
@@ -50,7 +50,7 @@ export async function handleAlbumApi(req: Request, env: Env, me: Member, path: s
   if ((m = path.match(/^\/api\/photos\/(\d+)\/comments$/))) {
     const id = Number(m[1]);
     if (method === 'GET') return json(await comments(env, id));
-    if (method === 'POST') return addComment(env, me, id, await body(req));
+    if (method === 'POST') return addComment(env, me, id, await body(req), defer);
   }
   return null;
 }
@@ -389,18 +389,21 @@ async function toggleLike(env: Env, me: Member, id: number) {
 
 async function comments(env: Env, id: number) {
   return (await env.DB.prepare(
-    `SELECT c.id, c.body, c.created_at, m.name AS by FROM photo_comments c JOIN members m ON m.id = c.member_id WHERE c.photo_id = ? ORDER BY c.id`,
+    `SELECT c.id, c.body, c.created_at, COALESCE(c.author, m.name) AS by FROM photo_comments c LEFT JOIN members m ON m.id = c.member_id WHERE c.photo_id = ? ORDER BY c.id`,
   ).bind(id).all()).results;
 }
 
-async function addComment(env: Env, me: Member, id: number, b: Json) {
+async function addComment(env: Env, me: Member, id: number, b: Json, defer?: (p: Promise<unknown>) => void) {
   const text = String(b.body ?? '').trim().slice(0, 500);
   if (!text) return err('コメントを入れてください');
   const p = await env.DB.prepare(`SELECT id FROM photos WHERE id = ? AND status = 'ready'`).bind(id).first();
   if (!p) return err('写真が見つかりません', 404);
   const c = await env.DB.prepare(`INSERT INTO photo_comments (photo_id, member_id, body) VALUES (?, ?, ?) RETURNING id`).bind(id, me.id, text).first<{ id: number }>();
-  await notifyThreadComment(env, me, `photo:${id}`, text, c!.id);
-  return json({ ok: true });
+  // @名前 の家族に知らせ、@家庭秘書 なら返信を頼む(src/mentions.ts)
+  const { mentionsIn, afterMention } = await import('./mentions');
+  const m = await afterMention(env, me, `photo:${id}`, text, c!.id, await mentionsIn(env, text), { via: 'web', defer });
+  await notifyThreadComment(env, me, `photo:${id}`, text, c!.id, m.notified);
+  return json({ ok: true, ...(m.secretary ? { secretary: true } : {}) });
 }
 
 // ───────── 小物 ─────────

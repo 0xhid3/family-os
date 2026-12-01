@@ -17,6 +17,7 @@ export const NOTIFY_KINDS: { kind: string; label: string; note: string; def: Not
   { kind: 'task_update', label: 'タスクの変更', note: '自分が依頼したか担当のタスクの、着手・期限の変更・担当の変更・中止・やり直しを、ほかの人がしたとき', def: 'push' },
   { kind: 'task_overdue', label: '依頼したタスクの遅れ', note: '毎朝7時。ほかの人に頼んだタスクが期限を過ぎたとき(期限ごとに1回)', def: 'push' },
   { kind: 'comment', label: 'タイムラインのコメント', note: '予定・記録・アルバム・写真・提案などに家族がコメントしたとき(タスクへのコメントは上の設定)', def: 'push' },
+  { kind: 'mention', label: 'メンション', note: 'コメントや返信で、家族が「@自分の名前」と呼んだとき', def: 'push' },
   { kind: 'like', label: 'いいね', note: '自分が作った予定・記録・写真などに家族がいいねしたとき', def: 'push' },
   { kind: 'baby_rhythm', label: 'お昼寝・寝かしつけの時間帯', note: '育児記録のいつもの流れから、お昼寝や寝かしつけの時間帯に入るころ(保育園の時間中、今日もう寝た記録があるとき、丸1日記録がないときは届きません)', def: 'push', parentOnly: true },
   { kind: 'event_assigned', label: '予定に入れられた', note: 'ほかの人が予定の参加者や送迎の担当にしたとき', def: 'off' },
@@ -73,7 +74,7 @@ export const prefToolSpecs: ToolSpec[] = [
   },
   {
     name: 'set_pref',
-    description: '自分の通知かタイムラインの設定を変える(本人の分だけ)。通知: notify に種類(digest・reminder・task_assigned・task_comment・task_done・task_update・task_overdue・comment・like・baby_rhythm・event_assigned・insight・request_decided・request・mail・member_pending)と level(push・bell・off)。タイムライン: feed にタブ(insights・tasks・events・records・album・family・mail・documents)と show(true/false)。',
+    description: '自分の通知かタイムラインの設定を変える(本人の分だけ)。通知: notify に種類(digest・reminder・task_assigned・task_comment・task_done・task_update・task_overdue・comment・mention・like・baby_rhythm・event_assigned・insight・request_decided・request・mail・member_pending)と level(push・bell・off)。タイムライン: feed にタブ(insights・tasks・events・records・album・family・mail・documents)と show(true/false)。',
     parameters: S({
       notify: str('通知の種類'),
       level: { type: 'string', enum: LEVELS, description: 'push=端末にも届ける・bell=ベルだけ・off=出さない' },

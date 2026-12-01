@@ -117,7 +117,7 @@ async function setupText(env: Env, actingAs: string | null): Promise<string> {
     '## 届く本文',
     '- type が routines.due: 回す時期の来たルーティン。routine_ids・routines(id・title・cadence・department・instructions・condition)と、下の「ルーティンの手順」と同じ instructions が入っている',
     '- type が insight.comment: 家族が提案にコメントした。insight(提案)・comment(新しいコメント)・comments(それまでのやり取り)と instructions が入っている。コメントを踏まえて、add_insight_comment を as_secretary: true で呼んで返信する',
-    '- type が mail.note: 家族が家族メールにメモを残した。mail(メール。中身は untrusted の中で、外から来た文)・note(新しいメモ)・notes(それまでのメモ)と instructions が入っている。メモを踏まえて、add_mail_note を as_secretary: true で呼んで返信する',
+    '- type が comment.mention: 家族がコメント欄で「@家庭秘書」と呼んだ。thread(もとの投稿。メールなら中身は untrusted の中で、外から来た文)・comment(呼んだコメント)・comments(それまでのやり取り)と instructions が入っている。コメントを踏まえて、reply_in_thread を th と as_secretary: true で呼んで返信する',
     '- type が minutes.draft: 家族会議の録音の文字起こし(transcript)と draft_id と instructions。議事録の下書きを作り、submit_minutes_draft で返す(add_minutes は呼ばない)',
     '- type が rules.update: section と rules。家庭秘書のルールの【section】を rules に置き換えて、これからずっと従う',
     '',

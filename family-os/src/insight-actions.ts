@@ -9,6 +9,7 @@ import { todayJST } from './time';
 import { ToolError, type Ctx, type Handler, isParent, requireParent, resolveMember, col, S, str, int } from './toolkit';
 import { ensureInsightImage, imageType } from './insight-image';
 import { askAgentToReply, SECRETARY } from './insight-reply';
+import { afterMention, mentionsIn } from './mentions';
 import { agentTarget } from './agent-target';
 
 const UA = 'Mozilla/5.0 (compatible; family-os/1.0)';
@@ -80,7 +81,10 @@ export const insightActionHandlers: Record<string, Handler> = {
     const secretary = a.as_secretary === true && ctx.via === 'delegate';
     const c = await ctx.env.DB.prepare(`INSERT INTO insight_comments (insight_id, member_id, body, author) VALUES (?, ?, ?, ?) RETURNING id`)
       .bind(r.id, secretary ? null : ctx.me.id, body, secretary ? SECRETARY : null).first<{ id: number }>();
-    await notifyThreadComment(ctx.env, secretary ? { ...ctx.me, id: 0, name: SECRETARY } : ctx.me, `insight:${r.id}`, body, c!.id);
+    const who = secretary ? { ...ctx.me, id: 0, name: SECRETARY } : ctx.me;
+    // @名前 の家族に知らせる。家庭秘書へは、メンションがなくても下で頼む(家庭秘書の提案への返信なので)
+    const men = await afterMention(ctx.env, who, `insight:${r.id}`, body, c!.id, await mentionsIn(ctx.env, body), { via: ctx.via, skipSecretary: true });
+    await notifyThreadComment(ctx.env, who, `insight:${r.id}`, body, c!.id, men.notified);
     // 画面でのコメントは、家庭秘書に渡して返信してもらう(src/insight-reply.ts)
     const asked = ctx.via === 'web' && !!(await agentTarget(ctx.env));
     if (asked) {
