@@ -702,6 +702,7 @@ async function viewInsight(main, id) {
       <form class="fos-panel__cform" data-i-comment><textarea name="body" rows="2" required placeholder="コメントを書く(感想・疑問・決めたことなど)"></textarea>
         <div class="fos-form__actions"><button class="fos-btn fos-btn--primary fos-btn--sm">コメントする</button></div></form>`;
     const form = box.querySelector('[data-i-comment]');
+    wireMention(form.body);
     form.onsubmit = async (e) => {
       e.preventDefault();
       const body = form.body.value.trim(); if (!body) return;
@@ -1084,6 +1085,7 @@ async function mountThread(box, th, { placeholder = '返信を書く', submit = 
       <form class="fos-reply fos-reply--form">${personAv(state.ctx?.me?.name)}<div class="fos-reply__body fos-thread__form"><textarea name="body" rows="1" required placeholder="${esc(placeholder)}"></textarea><button class="fos-btn fos-btn--primary fos-btn--sm">${esc(submit)}</button></div></form>`;
     const form = box.querySelector('form');
     const ta = form.body;
+    wireMention(ta);
     ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = `${ta.scrollHeight}px`; });
     ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) form.requestSubmit(); });
     form.onsubmit = async (e) => {
@@ -1496,9 +1498,10 @@ async function openTaskPanel(id, onChange) {
     panel.querySelector('[data-p-due]').onchange = (e) => save({ due_date: e.target.value || null }, '期日を変えました');
     panel.querySelector('[data-p-save-notes]')?.addEventListener('click', () => save({ notes: panel.querySelector('[data-p-notes]').value.trim() || null }, 'メモを保存しました'));
     const form = panel.querySelector('[data-p-comment]');
+    wireMention(form.body);
     const post = async (done) => {
       const body = form.body.value.trim(); if (!body) return;
-      try { await api('add_task_comment', { id, body }); if (done) await api('update_task', { id, status: 'done' }); changed = true; toast(done ? '書いて完了にしました' : 'コメントしました'); await paint(); } catch (err) { toast(err.message, true); }
+      try { const r = await api('add_task_comment', { id, body }); if (done) await api('update_task', { id, status: 'done' }); changed = true; toast(r?.secretary ? '家庭秘書に頼みました。返信が届いたら知らせます' : done ? '書いて完了にしました' : 'コメントしました'); await paint(); } catch (err) { toast(err.message, true); }
     };
     form.onsubmit = (e) => { e.preventDefault(); post(false); };
     panel.querySelector('[data-p-comment-done]')?.addEventListener('click', () => post(true));
@@ -5118,7 +5121,7 @@ async function openMailSheet(id, { onChange, onClose } = {}) {
     ${m.due_hint ? `<div class="fos-post__quote">期限らしい日付 ${when(m.due_hint)}</div>` : ''}
     <div class="fos-mailview__acts">${mailActions(m.id, m.task_id ? 'task' : m.status)}</div>
     <div class="fos-mailview__body">${mailBody(m.body_text) || '<span class="fos-muted">本文はありません</span>'}</div>
-    <h3 class="fos-panel__h">メモ <span class="fos-muted">家庭秘書が返信します</span></h3>
+    <h3 class="fos-panel__h">メモ <span class="fos-muted">@家庭秘書 で呼ぶと返信します</span></h3>
     <div class="fos-post__thread fos-thread--flat fos-mailview__notes"></div>`;
   wireMailActions(dlg, onChange);
   // メモ: タイムラインのメールの投稿のコメント欄と同じ。書くと家庭秘書が返信する(src/mail-notes.ts)
@@ -6060,9 +6063,10 @@ function openViewer(album, startId, reload) {
           const box = el.querySelector('.fos-viewer__comments');
           if (!box.hidden) { box.hidden = true; return; }
           const cs = await apiJSON('GET', `/api/photos/${p.id}/comments`);
-          box.innerHTML = `<ul>${cs.map((c) => `<li><strong>${esc(c.by)}</strong> ${esc(c.body)}</li>`).join('') || '<li class="fos-muted">まだコメントはありません</li>'}</ul>
+          box.innerHTML = `<ul>${cs.map((c) => `<li><strong>${esc(c.by)}</strong> ${mentionHL(esc(c.body))}</li>`).join('') || '<li class="fos-muted">まだコメントはありません</li>'}</ul>
             <form class="fos-form fos-form--inline" data-comment><input name="body" maxlength="500" placeholder="コメントを書く" required><button class="fos-btn fos-btn--primary fos-btn--sm">送る</button></form>`;
           box.hidden = false;
+          wireMention(box.querySelector('[data-comment]').body);
           box.querySelector('[data-comment]').onsubmit = async (ev) => {
             ev.preventDefault();
             try { await apiJSON('POST', `/api/photos/${p.id}/comments`, { body: ev.target.body.value.trim() }); p.comments = (p.comments || 0) + 1; changed = true; box.hidden = true; b.click(); }
@@ -6092,6 +6096,52 @@ function linkLabel(escapedUrl) {
 }
 // コメントの文を読みやすく: 改行・箇条書き・番号・太字・リンク(mdLite)。①②… で続けて書かれた手順は、番号の箇条書きにする。
 // clamp: 長いとき(およそ5行より長い)は先だけ見せて「さらに表示」で開く(タイムラインの返信)
+// ───────── メンション(「@名前」。src/mentions.ts) ─────────
+// 呼べる相手: 家庭秘書と家族(自分は除く)
+const mentionNames = () => [SECRETARY, ...(state.ctx?.family ?? []).map((f) => f.name).filter((n) => n && n !== state.ctx?.me?.name)];
+// 描いた HTML の中の「@名前」を目立たせる(タグの中は触らない)
+function mentionHL(html) {
+  const names = [SECRETARY, ...(state.ctx?.family ?? []).map((f) => f.name)].filter(Boolean).sort((a, b) => b.length - a.length);
+  if (!/[@＠]/.test(html) || !names.length) return html;
+  const re = new RegExp(`[@＠](${names.map((n) => esc(n).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'g');
+  return html.split(/(<[^>]+>)/).map((part) => (part.startsWith('<') ? part : part.replace(re, '<span class="fos-mention">@$1</span>'))).join('');
+}
+// 書く欄で「@」を打つと、呼べる相手を欄の上に出す。押すと「@名前 」を入れる
+function wireMention(field) {
+  if (!field || field.dataset.mention) return;
+  field.dataset.mention = '1';
+  const form = field.closest('form') ?? field;
+  let pick = null;
+  const hide = () => { pick?.remove(); pick = null; };
+  const query = () => field.value.slice(0, field.selectionStart ?? field.value.length).match(/[@＠]([^\s@＠]{0,20})$/);
+  const insert = (name) => {
+    const m = query(); if (!m) return;
+    const end = field.selectionStart ?? field.value.length, start = end - m[0].length;
+    field.value = `${field.value.slice(0, start)}@${name} ${field.value.slice(end)}`;
+    const at = start + name.length + 2;
+    field.setSelectionRange(at, at);
+    field.dispatchEvent(new Event('input'));
+    hide(); field.focus();
+  };
+  const show = () => {
+    const m = query();
+    const names = m ? mentionNames().filter((n) => n.startsWith(m[1])) : [];
+    if (!names.length) return hide();
+    pick ??= Object.assign(document.createElement('div'), { className: 'fos-seg fos-seg--sm fos-mentionpick' });
+    pick.innerHTML = names.map((n) => `<button type="button" data-name="${esc(n)}">@${esc(n)}</button>`).join('');
+    if (!pick.isConnected) form.before(pick);
+    pick.onpointerdown = (e) => e.preventDefault();   // 押しても欄からフォーカスを外さない
+    pick.onclick = (e) => { const b = e.target.closest('[data-name]'); if (b) insert(b.dataset.name); };
+  };
+  field.addEventListener('input', show);
+  field.addEventListener('click', show);
+  field.addEventListener('keydown', (e) => {
+    if (!pick) return;
+    if (e.key === 'Escape') { e.preventDefault(); hide(); }
+    else if ((e.key === 'Enter' || e.key === 'Tab') && !e.isComposing && !e.metaKey && !e.ctrlKey) { e.preventDefault(); insert(pick.querySelector('[data-name]').dataset.name); }
+  });
+  field.addEventListener('blur', () => setTimeout(hide, 150));
+}
 function richText(src, clamp = false) {
   let t = String(src ?? '').replace(/\r\n/g, '\n');
   const circled = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
@@ -6107,7 +6157,7 @@ function richText(src, clamp = false) {
     const label = cut >= 0 && pre.length - cut - 1 >= 3 ? pre.slice(cut + 1) : pre;
     return `${pre.slice(0, pre.length - label.length)}[${label}](${url})`;
   });
-  const html = `<div class="fos-md fos-md--comment">${mdLite(t)}</div>`;
+  const html = `<div class="fos-md fos-md--comment">${mentionHL(mdLite(t))}</div>`;
   const long = t.length > 140 || t.split('\n').filter((l) => l.trim()).length > 4;
   return clamp && long ? `<div class="fos-clamp">${html}</div><button class="fos-more" type="button" data-more>さらに表示</button>` : html;
 }

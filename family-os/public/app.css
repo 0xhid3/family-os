@@ -2111,3 +2111,6 @@ section.fos-card:not(.fos-card--pad) > .fos-skel, .fos-feed .fos-skel--feed { pa
 .fos-panel__flow .fos-flow { font-size: 13px; }
 .fos-panel__hint { margin: -4px 0 12px; color: var(--text2); font-size: 12px; }
 .fos-table__who .fos-flow { font-size: 12.5px; }
+/* メンション: 本文の「@名前」と、書く欄の上に出る候補(fos-seg を使う) */
+.fos-mention { color: var(--btn); font-weight: 600; }
+.fos-mentionpick { display: flex; max-width: 100%; margin: 6px 0; overflow-x: auto; }

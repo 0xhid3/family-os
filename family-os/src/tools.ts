@@ -13,6 +13,8 @@ import { kidSavingsToolSpecs, kidSavingsHandlers } from './kid-savings';
 import { featureRequestToolSpecs, featureRequestHandlers } from './feature-requests';
 import { insightActionToolSpecs, insightActionHandlers, DISMISS_REASONS } from './insight-actions';
 import { mailNoteToolSpecs, mailNoteHandlers, mailNotes } from './mail-notes';
+import { mentionToolSpecs, mentionHandlers } from './mention-tools';
+import { afterMention, mentionsIn } from './mentions';
 import { nurseryToolSpecs, nurseryHandlers } from './nursery-import';
 import { minutesDraftToolSpecs, minutesDraftHandlers } from './minutes-audio';
 import { reminderToolSpecs, reminderHandlers } from './reminder-tools';
@@ -32,7 +34,7 @@ import { avatarUrl } from './member-avatar';
 //   子(child)            … 家計(finance)の部門・書類・メール・家族のコンテキストは見られない。
 //                          申請の承認、ルールの編集はできない。タスクは自分が担当か自分が作ったものだけ直せる。
 
-import { ToolError, type Ctx, type Handler, resolveDept, isParent, requireParent, isAdmin, requireAdmin, ageLabel, familyProfile, cleanLinks, guardFinance, activeMembers, resolveMember, pick, update, getRow, col, S, str, int, DEPT, DATE, dateOrNull, UNTRUSTED_MAIL } from "./toolkit";
+import { ToolError, type Ctx, type Handler, resolveDept, isParent, requireParent, isAdmin, requireAdmin, ageLabel, familyProfile, cleanLinks, guardFinance, activeMembers, resolveMember, pick, update, getRow, col, S, str, int, DEPT, DATE, dateOrNull, UNTRUSTED_MAIL, nameOf } from "./toolkit";
 export { ToolError, resolveDept, isAdmin, ageLabel, type Ctx } from "./toolkit";
 
 
@@ -677,7 +679,7 @@ const handlers: Record<string, Handler> = {
          ${col('t.created_by', 'created_by')}, ${col('coalesce(t.completed_by, t.assignee_id)', 'completed_by')}, t.created_at, t.completed_at FROM tasks t JOIN departments d ON d.id = t.department_id WHERE t.id = ?`,
     ).bind(t.id).first();
     const comments = (await ctx.env.DB.prepare(
-      `SELECT c.id, c.body, ${col('c.member_id', 'by')}, c.created_at FROM task_comments c WHERE c.task_id = ? ORDER BY c.created_at, c.id`,
+      `SELECT c.id, c.body, COALESCE(c.author, ${nameOf.replace('%s', 'c.member_id')}) AS by, c.created_at FROM task_comments c WHERE c.task_id = ? ORDER BY c.created_at, c.id`,
     ).bind(t.id).all()).results;
     return { ...row, comments, can_edit: isParent(ctx) || t.assignee_id === ctx.me.id || t.created_by === ctx.me.id };
   },
@@ -688,12 +690,14 @@ const handlers: Record<string, Handler> = {
     const body = String(a.body ?? '').trim().slice(0, 4000);
     if (!body) throw new ToolError('コメントを入れてください');
     const r = await ctx.env.DB.prepare(`INSERT INTO task_comments (task_id, member_id, body) VALUES (?, ?, ?) RETURNING id`).bind(t.id, ctx.me.id, body).first<{ id: number }>();
-    // 担当者と作った人に知らせる(コメントした本人は除く。家計のタスクは親にだけ)
-    const to = await activeIds(ctx.env, [t.assignee_id, t.created_by], ctx.me.id, t.department_id === 'finance');
+    // @名前 の家族に知らせ、@家庭秘書 なら返信を頼む(src/mentions.ts)
+    const men = await afterMention(ctx.env, ctx.me, `task:${t.id}`, body, r!.id, await mentionsIn(ctx.env, body), { via: ctx.via, defer: ctx.defer });
+    // 担当者と作った人に知らせる(コメントした本人・メンションで知らせた人は除く。家計のタスクは親にだけ)
+    const to = (await activeIds(ctx.env, [t.assignee_id, t.created_by], ctx.me.id, t.department_id === 'finance')).filter((id) => !men.notified.includes(id));
     await notifySafe(ctx.env, to, {
       kind: 'task_comment', title: `${ctx.me.name}さんがコメント: ${t.title}`, body, url: taskUrl(t.id), key: `task_comment:${r!.id}`,
     });
-    return { ok: true, id: r!.id };
+    return { ok: true, id: r!.id, ...(men.secretary ? { secretary: true } : {}) };
   },
 
   async update_task(ctx, a) {
@@ -1208,6 +1212,8 @@ toolSpecs.push(...insightActionToolSpecs);
 Object.assign(handlers, insightActionHandlers);
 toolSpecs.push(...mailNoteToolSpecs);
 Object.assign(handlers, mailNoteHandlers);
+toolSpecs.push(...mentionToolSpecs);
+Object.assign(handlers, mentionHandlers);
 toolSpecs.push(...nurseryToolSpecs);
 Object.assign(handlers, nurseryHandlers);
 toolSpecs.push(...minutesDraftToolSpecs);

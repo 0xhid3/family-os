@@ -13,7 +13,7 @@ import { feedItemVisible } from './web';
 type Row = { type: string; id: number; d1?: unknown; d2?: unknown; th?: string; cc?: number; lc?: { by: string | null; body: string; at?: string } | null; lr?: { by: string | null; body: string; at?: string }[]; lk?: number; liked?: number };
 
 // 親にだけ見せる投稿(子はコメントも読めない)
-const PARENT_ONLY = new Set(['mail_received', 'document_added', 'gift_logged']);
+export const PARENT_ONLY = new Set(['mail_received', 'document_added', 'gift_logged']);
 
 export function threadOf(r: Row): string {
   switch (r.type) {
@@ -38,9 +38,9 @@ export async function annotate(env: Env, rows: Row[], meId: number): Promise<voi
   const q: { k: string; sql: string; binds: unknown[] }[] = [];
   const list = (n: number) => Array(n).fill('?').join(',');
   const t = ids(by.task), i = ids(by.insight), p = ids(by.photo);
-  if (t.length) q.push({ k: 'task', sql: `SELECT c.task_id AS x, c.body, c.created_at AS at, m.name AS by FROM task_comments c LEFT JOIN members m ON m.id = c.member_id WHERE c.task_id IN (${list(t.length)}) ORDER BY c.id`, binds: t });
+  if (t.length) q.push({ k: 'task', sql: `SELECT c.task_id AS x, c.body, c.created_at AS at, COALESCE(c.author, m.name) AS by FROM task_comments c LEFT JOIN members m ON m.id = c.member_id WHERE c.task_id IN (${list(t.length)}) ORDER BY c.id`, binds: t });
   if (i.length) q.push({ k: 'insight', sql: `SELECT c.insight_id AS x, c.body, c.created_at AS at, COALESCE(c.author, m.name) AS by FROM insight_comments c LEFT JOIN members m ON m.id = c.member_id WHERE c.insight_id IN (${list(i.length)}) ORDER BY c.id`, binds: i });
-  if (p.length) q.push({ k: 'photo', sql: `SELECT c.photo_id AS x, c.body, c.created_at AS at, m.name AS by FROM photo_comments c LEFT JOIN members m ON m.id = c.member_id WHERE c.photo_id IN (${list(p.length)}) ORDER BY c.id`, binds: p });
+  if (p.length) q.push({ k: 'photo', sql: `SELECT c.photo_id AS x, c.body, c.created_at AS at, COALESCE(c.author, m.name) AS by FROM photo_comments c LEFT JOIN members m ON m.id = c.member_id WHERE c.photo_id IN (${list(p.length)}) ORDER BY c.id`, binds: p });
   const f = [...by.feed].map((s) => { const j = s.lastIndexOf(':'); return [s.slice(0, j), Number(s.slice(j + 1))] as const; });
   if (f.length) q.push({
     k: 'feed',
@@ -96,7 +96,7 @@ const ITEM_SQL: Record<string, string> = {
   photos_added: `SELECT p.uploaded_by AS o1, NULL AS o2, a.title, a.id AS album FROM photos p JOIN albums a ON a.id = p.album_id WHERE p.id = ?`,
   mail_received: `SELECT NULL AS o1, NULL AS o2, subject AS title FROM mails WHERE id = ?`,
 };
-async function itemOf(env: Env, th: string): Promise<Item | null> {
+export async function itemOf(env: Env, th: string): Promise<Item | null> {
   const [k] = th.split(':');
   const id = Number(th.split(':').pop());
   type R = { o1: number | null; o2: number | null; title: string | null; album?: number };
@@ -141,11 +141,12 @@ async function recipients(env: Env, me: Member, th: string, extra: number[]): Pr
   ).bind(me.id, ...binds, ...ids).all<{ id: number }>()).results;
   return rows.map((r) => r.id);
 }
-export async function notifyThreadComment(env: Env, me: Member, th: string, body: string, commentId: number): Promise<void> {
+// exclude: メンションで先に知らせた家族(2通にしない)
+export async function notifyThreadComment(env: Env, me: Member, th: string, body: string, commentId: number, exclude: number[] = []): Promise<void> {
   try {
     const it = await itemOf(env, th);
     if (!it) return;
-    const to = await recipients(env, me, th, it.owners);
+    const to = (await recipients(env, me, th, it.owners)).filter((id) => !exclude.includes(id));
     // メールへのコメントは「メモ」と呼び、家庭秘書が書いたものは「返信」(src/mail-notes.ts)
     const verb = !th.startsWith('feed:mail_received:') ? 'コメント' : me.id ? 'メモ' : '返信';
     await notifySafe(env, to, { kind: 'comment', title: `${me.id ? `${me.name}さん` : me.name}が${verb}: ${it.title}`.slice(0, 120), body, url: it.url, key: `comment:${th}:${commentId}` });
@@ -202,8 +203,11 @@ export async function handleFeedApi(req: Request, env: Env, me: Member, path: st
     }
     const r = await env.DB.prepare(`INSERT INTO feed_comments (item_type, item_id, member_id, body) VALUES (?, ?, ?, ?) RETURNING id`)
       .bind(t.type, t.id, me.id, body).first<{ id: number }>();
-    await notifyThreadComment(env, me, String(b.th), body, r!.id);
-    return Response.json({ ok: true, id: r!.id });
+    // @名前 の家族に知らせ、@家庭秘書 なら返信を頼む(src/mentions.ts)
+    const { mentionsIn, afterMention } = await import('./mentions');
+    const m = await afterMention(env, me, String(b.th), body, r!.id, await mentionsIn(env, body), { via: 'web', defer });
+    await notifyThreadComment(env, me, String(b.th), body, r!.id, m.notified);
+    return Response.json({ ok: true, id: r!.id, ...(m.secretary ? { secretary: true } : {}) });
   }
   if (path === '/api/feed/like' && req.method === 'POST') {
     const b = (await req.json().catch(() => ({}))) as { th?: string };
