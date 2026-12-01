@@ -103,7 +103,7 @@ async function itemOf(env: Env, th: string): Promise<Item | null> {
   const own = (r: R | null) => [r?.o1, r?.o2].filter((x): x is number => typeof x === 'number');
   if (k === 'task') {
     const r = await env.DB.prepare(`SELECT created_by AS o1, assignee_id AS o2, title FROM tasks WHERE id = ?`).bind(id).first<R>();
-    return r && { owners: own(r), title: r.title ?? 'タスク', url: '#/tasks' };
+    return r && { owners: own(r), title: r.title ?? 'タスク', url: `#/tasks/${id}` };
   }
   if (k === 'insight') {
     const r = await env.DB.prepare(`SELECT NULL AS o1, NULL AS o2, title FROM insights WHERE id = ?`).bind(id).first<R>();
