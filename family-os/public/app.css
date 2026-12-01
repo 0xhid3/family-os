@@ -499,14 +499,26 @@ a.fos-account__item { color: var(--text); text-decoration: none; }
 .fos-rule__body { margin: 0; color: var(--body); white-space: pre-wrap; }
 
 /* ───────── メール ───────── */
-.fos-mail { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 12px; padding: 18px 24px; border-bottom: 1px solid var(--border); }
-.fos-mail:last-child { border-bottom: 0; }
-.fos-mail .fos-badge { margin-left: 4px; }
-.fos-mail__subject { display: block; margin: 2px 0 0; padding: 0; border: 0; background: none; color: var(--text); font-size: 15.5px; font-weight: 600; line-height: 1.55; text-align: left; cursor: pointer; }
-.fos-mail__subject:hover { color: var(--link); }
-.fos-mail__snippet { margin: 2px 0 0; color: var(--text2); font-size: 13px; }
-.fos-mail__body { margin-top: 10px; padding: 14px 16px; border-radius: 14px; background: var(--layer2); }
-.fos-mail__body pre { margin: 6px 0 0; font-family: var(--sans); font-size: 13px; line-height: 1.7; white-space: pre-wrap; max-height: 480px; overflow: auto; }
+/* メールの一覧(1行ずつ押すと右に開く)と、開いた中身 */
+.fos-mailrow { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 12px; width: 100%; padding: 14px 24px; border: 0; border-bottom: 1px solid var(--border); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: background 0.12s; }
+.fos-mailrow:last-child { border-bottom: 0; }
+.fos-mailrow:first-child { border-radius: 18px 18px 0 0; }
+.fos-mailrow:last-child { border-radius: 0 0 18px 18px; }
+.fos-mailrow:only-child { border-radius: 18px; }
+.fos-mailrow:hover { background: var(--layer2); }
+.fos-mailrow.is-open { background: var(--info-bg); }
+.fos-mailrow__main { display: flex; flex-direction: column; min-width: 0; }
+.fos-mailrow__top { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; font-size: 13.5px; }
+.fos-mailrow__top .fos-badge { flex: none; }
+.fos-mailrow__top strong { flex: 0 1 auto; min-width: 5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fos-mailrow__when { flex: none; margin-left: auto; padding-left: 8px; color: var(--text2); font-size: 12px; }
+.fos-mailrow__subj { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; line-height: 1.55; }
+.fos-mailrow__snip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text2); font-size: 13px; }
+.fos-mailview__from { display: flex; gap: 12px; align-items: center; margin-bottom: 14px; font-size: 13.5px; line-height: 1.5; }
+.fos-mailview__who { min-width: 0; overflow-wrap: anywhere; }
+.fos-mailview__from + .fos-post__quote { margin: 0 0 14px; }
+.fos-mailview__body { padding-top: 16px; font-size: 14.5px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 700px) { .fos-mailrow { padding: 12px 16px; gap: 10px; } }
 .fos-post__verb .fos-badge { margin-left: 6px; }
 
 /* ───────── お知らせ・ルーティン・家族・コンテキスト ───────── */
