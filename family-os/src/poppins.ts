@@ -93,9 +93,54 @@ async function login(host: string, userId: string, password: string): Promise<Ja
   return jar;
 }
 
+// メモリーの画面で、日付を変えて「表示」を押すのと同じことをする。
+// 画面の「表示」「前登園日」は、フォーム(submit-form)を今の値のまま、日付だけ変えて updateFlag=0・tempSaveFlag=0 で送る(保存も送信もしない)。
+// 家庭の欄の書きかけもそのまま送り返すので、消えたり変わったりしない
+const attr = (tag: string, name: string) => tag.match(new RegExp(`\\s${name}="([^"]*)"`))?.[1]?.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;/g, "'");
+const unesc = (t: string) => t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+const shownDay = (html: string) => attr(html.match(/<input[^>]*id="hiddenDate"[^>]*>/)?.[0] ?? '', 'value');
+export function formFields(form: string): URLSearchParams {
+  const out = new URLSearchParams();
+  for (const m of form.matchAll(/<input\b[^>]*>/g)) {
+    const tag = m[0], name = attr(tag, 'name'), type = (attr(tag, 'type') ?? 'text').toLowerCase();
+    if (!name || ['button', 'submit', 'reset', 'file', 'image'].includes(type)) continue;
+    if ((type === 'radio' || type === 'checkbox') && !/\schecked\b/.test(tag)) continue;
+    out.append(name, attr(tag, 'value') ?? (type === 'checkbox' || type === 'radio' ? 'on' : ''));
+  }
+  for (const m of form.matchAll(/<textarea\b([^>]*)>([\s\S]*?)<\/textarea>/g)) {
+    const name = attr(m[1], 'name');
+    if (name) out.append(name, unesc(m[2]).replace(/^\r?\n/, ''));
+  }
+  for (const m of form.matchAll(/<select\b([^>]*)>([\s\S]*?)<\/select>/g)) {
+    const name = attr(m[1], 'name');
+    if (!name) continue;
+    const opts = [...m[2].matchAll(/<option\b([^>]*)>([\s\S]*?)<\/option>/g)];
+    const sel = opts.find((o) => /\sselected\b/.test(o[1])) ?? opts[0];
+    if (sel) out.append(name, attr(sel[1], 'value') ?? unesc(sel[2]).trim());
+  }
+  // 時刻の選択肢は、画面を開いたときに JS が「<名前>Hidden」の値を選ぶ。それに合わせる
+  for (const name of new Set(out.keys())) {
+    const h = out.get(`${name}Hidden`);
+    if (h && out.getAll(name).length === 1) out.set(name, h);
+  }
+  return out;
+}
+async function openDay(host: string, jar: Jar, page: { html: string; url: string }, day: string): Promise<{ html: string; url: string }> {
+  if (shownDay(page.html) === day) return page;
+  const form = page.html.match(/<form\b[^>]*id="submit-form"[^>]*>[\s\S]*?<\/form>/)?.[0];
+  const action = form && attr(form.match(/<form\b[^>]*>/)![0], 'action');
+  if (!form || !action) throw new Error('メモリーの画面の形が変わったようです(日付を変えられません)');
+  const body = formFields(form);
+  body.set('date', day); body.set('updateFlag', '0'); body.set('tempSaveFlag', '0');
+  const res = await follow(host, jar, new URL(action, page.url).href, { method: 'POST', body, headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  if (isLoginPage(res.html)) throw new Error('読む途中でログインが切れました');
+  if (shownDay(res.html) !== day) throw new Error(`${day} のメモリーを開けませんでした`);
+  return res;
+}
+
 // まだ読んでいない日誌を読む。ログインは1回だけ
 export async function processPoppins(env: Env, loggedIn?: Jar): Promise<{ saved: number; skipped?: string }> {
-  const rows = (await env.DB.prepare(`SELECT * FROM nursery_memories WHERE status = 'pending' ORDER BY id LIMIT 5`).all<{ id: number; url: string; tries: number }>()).results;
+  const rows = (await env.DB.prepare(`SELECT * FROM nursery_memories WHERE status = 'pending' ORDER BY id LIMIT 5`).all<{ id: number; url: string; tries: number; day: string | null }>()).results;
   if (!rows.length) return { saved: 0 };
   const s = await getSetting(env);
   if (!s || !boxReady(env)) {
@@ -124,17 +169,10 @@ export async function processPoppins(env: Env, loggedIn?: Jar): Promise<{ saved:
       const page = await follow(host, jar, r.url.replace(HOST, host));
       if (!page.url.startsWith(host)) throw new Error('ポピンズの外のページです');
       if (isLoginPage(page.html)) throw new Error('読む途中でログインが切れました');
-      // 日誌のページと、そこからつながる日誌のページ(日ごとのページなど)をしまう。読み取り方は、しまったページを見て合わせる
+      // メールの URL は、その日ではなく今日のメモリーを開く。その日のものは、画面の「表示」と同じに日付を変えて開き直す
+      const memo = r.day ? await openDay(host, jar, page, r.day) : page;
       const prefix = `nursery/poppins/${r.id}/`;
-      await env.PHOTOS.put(`${prefix}index.html`, page.html, { httpMetadata: { contentType: 'text/html; charset=utf-8' }, customMetadata: { url: page.url } });
-      const links = [...new Set([...page.html.matchAll(/href="([^"#]*[Mm]emory[^"#]*)"/g)].map((x) => new URL(x[1].replace(/&amp;/g, '&'), page.url).href))]
-        .filter((u) => u.startsWith(host) && u !== page.url).slice(0, 6);
-      for (const [i, u] of links.entries()) {
-        try {
-          const sub = await follow(host, jar, u);
-          if (!isLoginPage(sub.html)) await env.PHOTOS.put(`${prefix}link-${i + 1}.html`, sub.html, { httpMetadata: { contentType: 'text/html; charset=utf-8' }, customMetadata: { url: sub.url } });
-        } catch (e) { console.error('poppins link', i, e); }
-      }
+      await env.PHOTOS.put(`${prefix}index.html`, memo.html, { httpMetadata: { contentType: 'text/html; charset=utf-8' }, customMetadata: { url: memo.url, day: r.day ?? '' } });
       await env.DB.prepare(`UPDATE nursery_memories SET status = 'saved', raw_key = ?, error = NULL, tries = tries + 1, fetched_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`).bind(prefix, r.id).run();
       saved++;
     } catch (e) {
