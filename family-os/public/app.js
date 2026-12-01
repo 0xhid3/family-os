@@ -6107,9 +6107,28 @@ function mentionHL(html) {
   return html.split(/(<[^>]+>)/).map((part) => (part.startsWith('<') ? part : part.replace(re, '<span class="fos-mention">@$1</span>'))).join('');
 }
 // 書く欄で「@」を打つと、呼べる相手を欄の上に出す。押すと「@名前 」を入れる
+// 書いている欄の「@名前」も青くする: 欄の文字を透明にし、同じ位置に同じ文を重ねて描く(欄の形・余白・文字はそのまま写す)
+function mentionBackdrop(field) {
+  if (field.tagName !== 'TEXTAREA') return;
+  const wrap = document.createElement('span');
+  wrap.className = 'fos-mentionfield';
+  field.before(wrap);
+  wrap.append(field);
+  const hl = document.createElement('div');
+  hl.className = 'fos-mentionfield__hl';
+  hl.setAttribute('aria-hidden', 'true');
+  wrap.append(hl);
+  const cs = getComputedStyle(field);
+  for (const k of ['boxSizing', 'fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'textAlign']) hl.style[k] = cs[k];
+  const sync = () => { hl.innerHTML = `${mentionHL(esc(field.value))}\n`; hl.scrollTop = field.scrollTop; };
+  field.addEventListener('input', sync);
+  field.addEventListener('scroll', () => { hl.scrollTop = field.scrollTop; });
+  sync();
+}
 function wireMention(field) {
   if (!field || field.dataset.mention) return;
   field.dataset.mention = '1';
+  mentionBackdrop(field);
   const form = field.closest('form') ?? field;
   let pick = null;
   const hide = () => { pick?.remove(); pick = null; };

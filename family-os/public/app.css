@@ -2114,3 +2114,9 @@ section.fos-card:not(.fos-card--pad) > .fos-skel, .fos-feed .fos-skel--feed { pa
 /* メンション: 本文の「@名前」と、書く欄の上に出る候補(fos-seg を使う) */
 .fos-mention { color: var(--btn); font-weight: 600; }
 .fos-mentionpick { display: flex; max-width: 100%; margin: 6px 0; overflow-x: auto; }
+.fos-mentionpick > button { color: var(--btn); font-weight: 600; }
+/* 書いている欄: 欄の文字は透明にして、上に重ねた文(@名前 を青く)を見せる。カーソルと選んだ範囲は欄のまま */
+.fos-mentionfield { position: relative; display: grid; flex: 1 1 auto; min-width: 0; }
+.fos-mentionfield > textarea { grid-area: 1 / 1; width: 100%; color: transparent; caret-color: var(--text); }
+.fos-mentionfield > textarea::placeholder { color: var(--text2); }
+.fos-mentionfield__hl { grid-area: 1 / 1; overflow: hidden; border-style: solid; border-color: transparent; color: var(--text); white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; pointer-events: none; }
