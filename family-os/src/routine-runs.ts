@@ -20,6 +20,15 @@ const LATE_MISSED_DAYS = 3; // 返事なしにしたあと、この日数のう�
 const iso = () => new Date().toISOString();
 
 // 頼んでから STALE_HOURS たっても書き戻されないものを「返事なし」にする
+// ルーティンを時刻を待たずに回す(10分以内に頼み先へ)。今日すでに頼んだものも、もう一度頼めるようにする。止めてあるものは回さない
+export async function runRoutineNow(env: Env, id: number): Promise<void> {
+  const today = todayJST();
+  await env.DB.prepare(`UPDATE routines SET run_now = 1, next_run_on = CASE WHEN next_run_on > ? THEN ? ELSE next_run_on END WHERE id = ? AND enabled = 1`).bind(today, today, id).run();
+  const key = `grok_dispatch:${today}`;
+  const sent: number[] = JSON.parse((await env.DB.prepare(`SELECT value FROM settings WHERE key = ?`).bind(key).first<{ value: string }>())?.value ?? '[]');
+  if (sent.includes(id)) await env.DB.prepare(`UPDATE settings SET value = ? WHERE key = ?`).bind(JSON.stringify(sent.filter((x) => x !== id)), key).run();
+}
+
 export async function sweepStaleRuns(env: Env): Promise<void> {
   const before = new Date(Date.now() - STALE_HOURS * 3600e3).toISOString();
   await env.DB.prepare(`UPDATE routine_runs SET status = 'missed', completed_at = ? WHERE status = 'requested' AND requested_at < ?`).bind(iso(), before).run();
