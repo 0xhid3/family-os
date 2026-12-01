@@ -12,7 +12,10 @@ export const NOTIFY_KINDS: { kind: string; label: string; note: string; def: Not
   { kind: 'digest', label: '朝のまとめ', note: '毎朝7時。今日までのタスク・今日の予定など。家族の LINE グループには、この設定とは別に毎朝届きます', def: 'push' },
   { kind: 'reminder', label: 'リマインド', note: '時刻を決めて頼んだリマインド', def: 'push' },
   { kind: 'task_assigned', label: '任されたタスク', note: 'ほかの人がタスクの担当にしたとき', def: 'push' },
-  { kind: 'task_comment', label: 'タスクへのコメント', note: '自分が担当か自分が作ったタスクに、ほかの人がコメントしたとき', def: 'push' },
+  { kind: 'task_comment', label: 'タスクへのコメント', note: '自分が担当か自分が依頼したタスクに、ほかの人がコメントしたとき', def: 'push' },
+  { kind: 'task_done', label: 'タスクの完了報告', note: '自分が依頼したタスク(担当のタスク)を、ほかの人が完了にしたとき', def: 'push' },
+  { kind: 'task_update', label: 'タスクの変更', note: '自分が依頼したか担当のタスクの、着手・期限の変更・担当の変更・中止・やり直しを、ほかの人がしたとき', def: 'push' },
+  { kind: 'task_overdue', label: '依頼したタスクの遅れ', note: '毎朝7時。ほかの人に頼んだタスクが期限を過ぎたとき(期限ごとに1回)', def: 'push' },
   { kind: 'comment', label: 'タイムラインのコメント', note: '予定・記録・アルバム・写真・提案などに家族がコメントしたとき(タスクへのコメントは上の設定)', def: 'push' },
   { kind: 'like', label: 'いいね', note: '自分が作った予定・記録・写真などに家族がいいねしたとき', def: 'push' },
   { kind: 'baby_rhythm', label: 'お昼寝・寝かしつけの時間帯', note: '育児記録のいつもの流れから、お昼寝や寝かしつけの時間帯に入るころ(保育園の時間中、今日もう寝た記録があるとき、丸1日記録がないときは届きません)', def: 'push', parentOnly: true },
@@ -69,7 +72,7 @@ export const prefToolSpecs: ToolSpec[] = [
   },
   {
     name: 'set_pref',
-    description: '自分の通知かタイムラインの設定を変える(本人の分だけ)。通知: notify に種類(digest・reminder・task_assigned・task_comment・comment・like・baby_rhythm・event_assigned・insight・request_decided・request・mail・member_pending)と level(push・bell・off)。タイムライン: feed にタブ(insights・tasks・events・records・album・family・mail・documents)と show(true/false)。',
+    description: '自分の通知かタイムラインの設定を変える(本人の分だけ)。通知: notify に種類(digest・reminder・task_assigned・task_comment・task_done・task_update・task_overdue・comment・like・baby_rhythm・event_assigned・insight・request_decided・request・mail・member_pending)と level(push・bell・off)。タイムライン: feed にタブ(insights・tasks・events・records・album・family・mail・documents)と show(true/false)。',
     parameters: S({
       notify: str('通知の種類'),
       level: { type: 'string', enum: LEVELS, description: 'push=端末にも届ける・bell=ベルだけ・off=出さない' },

@@ -3,6 +3,7 @@ import type { Env } from './types';
 import { morningDigest } from './reminders';
 import { syncRunInvites, SCHOOL_RUN_RULES } from './school-run';
 import { runDueReminders, runMorning } from './notify';
+import { runOverdueTasks } from './task-notify';
 import { runBabyNudges } from './baby-rhythm';
 import { dispatchDueRoutines, sendRulesToGrok } from './grok-webhook';
 import { importData } from './importer';
@@ -140,6 +141,8 @@ export default {
     // 毎朝7時: 朝のまとめをベルと Web Push で届け、家族の LINE グループにも今日の予定とタスクを送る(src/reminders.ts。LINE をつなぐまでは送らない)
     ctx.waitUntil((async () => {
       console.log('morning notifications', (await runMorning(env)).made);
+      // 人に頼んだタスクが期限を過ぎたら、頼んだ人に知らせる(src/task-notify.ts)
+      console.log('overdue tasks', (await runOverdueTasks(env).catch((e) => { console.error('overdue failed', e); return { made: 0 }; })).made);
       if (env.LINE_CHANNEL_ACCESS_TOKEN) console.log('digest sent', (await morningDigest(env)).sent);
     })());
   },

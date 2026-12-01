@@ -320,8 +320,8 @@ const TIMELINE_PARTS: Record<string, string[]> = {
     part(`'task_added'`, 't.id', 't.created_at', 't.department_id', WHO('t.created_by'), 't.title',
       ['t.due_date', WHO('t.assignee_id'), 't.status', 't.source', 't.recurrence'], `FROM tasks t WHERE t.source IS NULL OR t.source NOT LIKE 'recurrence:%'`),
     // 繰り返しのタスクは、完了で次の回が自動で作られる(その回は「追加」としては出さず、完了のほうに「次の回」を添える)
-    part(`'task_done'`, 't.id', 't.completed_at', 't.department_id', WHO('t.assignee_id'), 't.title',
-      ['t.due_date', WHO('t.assignee_id'), 't.status', 't.recurrence'], `FROM tasks t WHERE t.completed_at IS NOT NULL AND t.status = 'done'`),
+    part(`'task_done'`, 't.id', 't.completed_at', 't.department_id', WHO('coalesce(t.completed_by, t.assignee_id)'), 't.title',
+      ['t.due_date', WHO('t.assignee_id'), 't.status', 't.recurrence', WHO('t.created_by')], `FROM tasks t WHERE t.completed_at IS NOT NULL AND t.status = 'done'`),
   ],
   events: [
     part(`'event_added'`, 'e.id', 'e.created_at', 'e.department_id', WHO('e.created_by'), 'e.title',
