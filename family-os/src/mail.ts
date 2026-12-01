@@ -63,7 +63,7 @@ export async function handleEmail(message: ForwardableEmailMessage, env: Env): P
     const who = rule?.service || email.from?.name || fromAddress || '差出人不明';
     const flag = needsAction ? `要対応${due ? `(期限 ${due.replace(/-/g, '/')})` : ''}: ` : '';
     await notifySafe(env, parents.map((p) => p.id), {
-      kind: 'mail', title: auth === 'fail' ? `メール(差出人を確かめられません): ${who}` : `メール: ${who}`, body: `${flag}${subject || '(件名なし)'}`, url: '#/mail', key: `mail:${saved.id}`,
+      kind: 'mail', title: auth === 'fail' ? `メール(差出人を確かめられません): ${who}` : `メール: ${who}`, body: `${flag}${subject || '(件名なし)'}`, url: `#/mail/${saved.id}`, key: `mail:${saved.id}`,
     });
   }
 

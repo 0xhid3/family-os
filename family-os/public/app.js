@@ -562,7 +562,7 @@ async function route() {
     else if (head === 'albums' && /^\d+$/.test(arg ?? '')) await viewAlbum(main, Number(arg), Number(path.split('/')[2]) || null);
     else if (head === 'albums') await viewAlbums(main);
     else if (head === 'mail' && arg === 'poppins') { await viewMail(main); if (seq === routeSeq) $('#mail-poppins')?.click(); }
-    else if (head === 'mail' && /^\d+$/.test(arg ?? '')) { await viewMail(main); if (seq === routeSeq) openMailSheet(Number(arg), { onClose: () => { if (location.hash === `#/mail/${arg}`) history.replaceState(null, '', '#/mail'); } }); }
+    else if (head === 'mail' && /^\d+$/.test(arg ?? '')) await viewMail(main, Number(arg));
     else await (routes[head] ?? viewHome)(main);
   } catch (e) {
     if (seq !== routeSeq) return;   // もう次の画面に移っている
@@ -4997,7 +4997,8 @@ async function viewRequests(main) {
   await load();
 }
 
-async function viewMail(main) {
+// open: 開いてすぐ出すメール(通知から #/mail/<id> で来たとき)
+async function viewMail(main, open = null) {
   main.innerHTML = `${pageHead('メール', '家族メールに届いたメール。支払い・期限・更新などは「要対応」になります', '共通の機能', '<button class="fos-btn fos-btn--ghost fos-btn--sm" type="button" id="mail-poppins">ポピンズ</button>')}
     <div id="mail-poppins-notice"></div>
     <section class="fos-card fos-card--pad"><div class="fos-seg" id="mail-filter">
@@ -5019,11 +5020,11 @@ async function viewMail(main) {
   };
   $('#mail-filter').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; $('#mail-filter').querySelectorAll('button').forEach((x) => x.classList.toggle('is-active', x === b)); filter = b.dataset.v; load(); });
   const mark = () => $('#mails')?.querySelectorAll('[data-open]').forEach((r) => r.classList.toggle('is-open', +r.dataset.open === openId));
-  $('#mails').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-open]'); if (!b) return;
-    openId = +b.dataset.open; mark();
-    openMailSheet(openId, { onChange: load, onClose: () => { openId = null; mark(); } });
-  });
+  const show = (id) => {
+    openId = id; mark();
+    openMailSheet(id, { onChange: load, onClose: () => { openId = null; mark(); if (location.hash === `#/mail/${id}`) history.replaceState(null, '', '#/mail'); } });
+  };
+  $('#mails').addEventListener('click', (e) => { const b = e.target.closest('[data-open]'); if (b) show(+b.dataset.open); });
   // ポピンズにログインできなくなっていたら、上に出す
   const notice = async () => {
     const p = await apiJSON('GET', '/api/poppins').catch(() => null);
@@ -5031,6 +5032,7 @@ async function viewMail(main) {
     box.innerHTML = p?.account?.login_error ? `<div class="fos-notice fos-notice--error">ポピンズにログインできませんでした(${esc(p.account.login_error)})。<a href="#/mail/poppins">ID とパスワードを入れ直す</a></div>` : '';
   };
   $('#mail-poppins').addEventListener('click', () => openPoppinsSheet(notice));
+  if (open) show(open);
   await Promise.all([load(), notice()]);
 }
 
