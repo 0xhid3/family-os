@@ -12,7 +12,7 @@ export const mentionToolSpecs: ToolSpec[] = [
     description: 'コメント欄(th)にコメントを書く。th は task:<id>・insight:<id>・photo:<id>・feed:<種類>:<id>(メールのメモは feed:mail_received:<メールの id>)。comment.mention の依頼で返信するときは as_secretary: true(「家庭秘書」の名前で出る。代理のトークンからだけ)。本文の「@名前」の家族には知らせる。Markdown で表示される。',
     parameters: S({
       th: str('コメント欄'), body: str('コメント(Markdown)'),
-      as_secretary: { type: 'boolean', description: '家庭秘書として返信を書くとき true' },
+      as_secretary: { type: 'boolean', description: '家庭秘書が自分で調べたこと・答え・まとめを書くときは true(LINE で頼まれて書くときも)。「家庭秘書」の名前で出る。家族が言ったことをそのまま残すときは付けない。代理のトークンからだけ使える' },
     }, ['th', 'body']),
   },
 ];

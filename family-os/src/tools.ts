@@ -15,6 +15,7 @@ import { insightActionToolSpecs, insightActionHandlers, DISMISS_REASONS } from '
 import { mailNoteToolSpecs, mailNoteHandlers, mailNotes } from './mail-notes';
 import { mentionToolSpecs, mentionHandlers } from './mention-tools';
 import { afterMention, mentionsIn } from './mentions';
+import { SECRETARY } from './insight-reply';
 import { nurseryToolSpecs, nurseryHandlers } from './nursery-import';
 import { minutesDraftToolSpecs, minutesDraftHandlers } from './minutes-audio';
 import { reminderToolSpecs, reminderHandlers } from './reminder-tools';
@@ -88,8 +89,11 @@ export const toolSpecs: ToolSpec[] = [
   },
   {
     name: 'add_task_comment',
-    description: 'タスクにコメントを書く(経過・答え・メモなど)。',
-    parameters: S({ id: int('タスクの id'), body: str('コメント') }, ['id', 'body']),
+    description: 'タスクにコメントを書く(経過・答え・メモなど)。本文の「@名前」の家族には知らせ、「@家庭秘書」なら家庭秘書が返信する。',
+    parameters: S({
+      id: int('タスクの id'), body: str('コメント'),
+      as_secretary: { type: 'boolean', description: '家庭秘書が自分で調べたこと・答え・まとめを書くときは true(LINE で頼まれて書くときも)。「家庭秘書」の名前で出る。家族が言ったことをそのまま残すときは付けない。代理のトークンからだけ使える' },
+    }, ['id', 'body']),
   },
   {
     name: 'update_task',
@@ -689,13 +693,17 @@ const handlers: Record<string, Handler> = {
     guardFinance(ctx, t.department_id);
     const body = String(a.body ?? '').trim().slice(0, 4000);
     if (!body) throw new ToolError('コメントを入れてください');
-    const r = await ctx.env.DB.prepare(`INSERT INTO task_comments (task_id, member_id, body) VALUES (?, ?, ?) RETURNING id`).bind(t.id, ctx.me.id, body).first<{ id: number }>();
+    // 家庭秘書が自分で書いたもの(代理のトークンから as_secretary)は「家庭秘書」の名前で残す。member_id は頼んだ家族
+    const secretary = a.as_secretary === true && ctx.via === 'delegate';
+    const r = await ctx.env.DB.prepare(`INSERT INTO task_comments (task_id, member_id, body, author) VALUES (?, ?, ?, ?) RETURNING id`).bind(t.id, ctx.me.id, body, secretary ? SECRETARY : null).first<{ id: number }>();
+    const who = secretary ? { ...ctx.me, id: 0, name: SECRETARY } : ctx.me;
     // @名前 の家族に知らせ、@家庭秘書 なら返信を頼む(src/mentions.ts)
-    const men = await afterMention(ctx.env, ctx.me, `task:${t.id}`, body, r!.id, await mentionsIn(ctx.env, body), { via: ctx.via, defer: ctx.defer });
+    const men = await afterMention(ctx.env, who, `task:${t.id}`, body, r!.id, await mentionsIn(ctx.env, body), { via: ctx.via, defer: ctx.defer, skipSecretary: secretary });
     // 担当者と作った人に知らせる(コメントした本人・メンションで知らせた人は除く。家計のタスクは親にだけ)
-    const to = (await activeIds(ctx.env, [t.assignee_id, t.created_by], ctx.me.id, t.department_id === 'finance')).filter((id) => !men.notified.includes(id));
+    // 家庭秘書が書いたときは、頼んだ本人にも知らせる
+    const to = (await activeIds(ctx.env, [t.assignee_id, t.created_by], secretary ? 0 : ctx.me.id, t.department_id === 'finance')).filter((id) => !men.notified.includes(id));
     await notifySafe(ctx.env, to, {
-      kind: 'task_comment', title: `${ctx.me.name}さんがコメント: ${t.title}`, body, url: taskUrl(t.id), key: `task_comment:${r!.id}`,
+      kind: 'task_comment', title: `${secretary ? SECRETARY : `${ctx.me.name}さん`}がコメント: ${t.title}`, body, url: taskUrl(t.id), key: `task_comment:${r!.id}`,
     });
     return { ok: true, id: r!.id, ...(men.secretary ? { secretary: true } : {}) };
   },
