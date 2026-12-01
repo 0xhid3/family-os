@@ -4932,16 +4932,25 @@ function lineMedia(m) {
   if (m.type === 'audio') return `<audio src="${src}" controls preload="none"></audio>`;
   return `<a class="fos-btn fos-btn--ghost fos-btn--sm" href="${src}?download=1">${svg('M12 4v11M7 10l5 5 5-5M5 20h14')}${esc(m.file_name || 'ファイル')}${m.size ? `(${fmtBytes(m.size)})` : ''}</a>`;
 }
-const lineRow = (m) => `<article class="fos-post fos-linemsg" data-id="${m.id}">
-    ${personAv(m.who)}
-    <div class="fos-post__body">
-      <div class="fos-post__meta"><strong>${esc(m.who)}</strong><span>· ${m.sent_at.slice(11, 16)}</span>${m.photo_id ? '<span class="fos-badge fos-badge--done">アルバムに入れた</span>' : ''}</div>
-      ${m.quoted ? `<div class="fos-post__quote">${esc(m.quoted.slice(0, 120))}</div>` : ''}
-      ${m.text ? chatText(m.text) : ''}
-      ${LINE_KIND[m.type] ? lineMedia(m) : ''}
+// トークの1行。自分の発言は右、ほかの人は左。前の発言と同じ人で5分以内なら、名前とアイコンを省く(LINE と同じ)
+function lineRow(m, prev) {
+  const mine = m.who === state.ctx?.me?.name;
+  const cont = prev && prev.who === m.who && prev.sent_at.slice(0, 10) === m.sent_at.slice(0, 10) && Date.parse(m.sent_at) - Date.parse(prev.sent_at) < 5 * 60e3;
+  const bubble = m.text || m.quoted ? `<div class="fos-talk__bubble">${m.quoted ? `<div class="fos-talk__quote">${esc(m.quoted.slice(0, 120))}</div>` : ''}${m.text ? chatText(m.text) : ''}</div>` : '';
+  return `<div class="fos-talk__row${mine ? ' is-mine' : ''}${cont ? ' is-cont' : ''}" data-id="${m.id}">
+    ${mine ? '' : cont ? '<span class="fos-talk__av"></span>' : personAv(m.who, 'fos-talk__av')}
+    <div class="fos-talk__col">
+      ${mine || cont ? '' : `<div class="fos-talk__name">${esc(m.who)}</div>`}
+      <div class="fos-talk__line">
+        <div class="fos-talk__msg">${bubble}${LINE_KIND[m.type] ? lineMedia(m) : ''}${m.photo_id ? '<span class="fos-badge fos-badge--done">アルバムに入れた</span>' : ''}</div>
+        <div class="fos-talk__side">
+          <button class="fos-talk__act" type="button" data-line-act="${m.id}" aria-label="この発言から">${svg('M6 12h.01M12 12h.01M18 12h.01')}</button>
+          <time>${m.sent_at.slice(11, 16)}</time>
+        </div>
+      </div>
     </div>
-    <button class="fos-post__hide fos-linemsg__more" type="button" data-line-act="${m.id}" aria-label="この発言から">${svg('M6 12h.01M12 12h.01M18 12h.01')}</button>
-  </article>`;
+  </div>`;
+}
 
 async function viewLine(main) {
   main.innerHTML = `${pageHead('LINE', '家族のグループの会話。探したり、タスク・予定・買い物・アルバムにできます', '共通の機能')}
@@ -4950,21 +4959,42 @@ async function viewLine(main) {
       ${dockToggle(ICON_PERSON, 'line-who-sum', '話した人で絞る')}
       <div class="fos-albumtools fos-dock__panel" id="line-tools"></div>
     </div>
-    <div id="line-log"></div>
-    <div class="fos-feed__more"><button class="fos-btn fos-btn--ghost" id="line-more" hidden>前の会話を見る</button></div>`;
-  let msgs = [], next = null, seq = 0, people = [];
+    <div class="fos-talk" id="line-log"></div>`;
+  let msgs = [], next = null, seq = 0, people = [], stick = true;
+  const log = $('#line-log');
+  // パソコンではトークの枠の中で、スマホでは画面ごと動く
+  const sc = () => (getComputedStyle(log).overflowY === 'auto' ? log : document.scrollingElement);
+  const toBottom = () => { const s = sc(); s.scrollTop = s.scrollHeight; };
+  const onScroll = () => {
+    if (!log.isConnected) { window.removeEventListener('scroll', onScroll); return; }
+    const s = sc(); stick = s.scrollHeight - s.scrollTop - s.clientHeight < 120;
+  };
+  log.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('scroll', onScroll, { passive: true });
+  // 写真が読み込まれて高さが変わっても、一番下を見ていたら一番下のまま
+  const onLoaded = () => { if (stick) toBottom(); };
+  log.addEventListener('load', onLoaded, true);
+  log.addEventListener('loadedmetadata', onLoaded, true);
   const paintTools = () => {
     $('#line-tools').innerHTML = `<div class="fos-seg fos-seg--sm" id="line-who"><button class="${!lineState.who ? 'is-active' : ''}" data-v="">すべての人</button>${people.map((p) => `<button class="${lineState.who === p.who ? 'is-active' : ''}" data-v="${esc(p.who)}">${esc(p.who)}(${p.n})</button>`).join('')}</div>`;
     $('#line-who-sum').textContent = lineState.who || 'すべての人';
     $('#line-who').onclick = (e) => { const b = e.target.closest('button'); if (b) { lineState.who = b.dataset.v; paintTools(); load(false); } };
   };
-  const paint = () => {
-    const days = [];
-    for (const m of msgs) { const d = m.sent_at.slice(0, 10); if (!days.length || days[days.length - 1].d !== d) days.push({ d, items: [] }); days[days.length - 1].items.push(m); }
-    $('#line-log').innerHTML = days.length ? days.map((g) => `<h2 class="fos-h4 fos-linelog__day">${md(g.d)}(${weekday(g.d)})</h2>
-      <section class="fos-card">${g.items.slice().reverse().map(lineRow).join('')}</section>`).join('')
+  // 古い順に並べ、新しい発言を下に(トークと同じ)
+  const paint = (keep) => {
+    const s = sc(), fromBottom = s.scrollHeight - s.scrollTop;
+    let html = '', prev = null;
+    for (const m of msgs.slice().reverse()) {
+      const d = m.sent_at.slice(0, 10);
+      if (!prev || prev.sent_at.slice(0, 10) !== d) html += `<div class="fos-talk__day"><span>${md(d)}(${weekday(d)})</span></div>`;
+      html += lineRow(m, prev);
+      prev = m;
+    }
+    log.innerHTML = msgs.length
+      ? `${next ? '<div class="fos-feed__more"><button class="fos-btn fos-btn--ghost" id="line-more">前の会話を見る</button></div>' : ''}${html}`
       : emptyState(lineState.q || lineState.who ? '当てはまる会話はありません' : 'まだ会話はありません。LINE の Webhook を家族OSに向けると、ここに残ります');
-    $('#line-more').hidden = !next;
+    if (keep) { const t = sc(); t.scrollTop = t.scrollHeight - fromBottom; }   // 前の会話を足したときは、見ていた発言のまま
+    else { stick = true; setTimeout(toBottom); }   // 画面を開いた直後に上へ戻されるので、そのあとで一番下へ
   };
   const load = async (append) => {
     const my = ++seq;
@@ -4974,15 +5004,15 @@ async function viewLine(main) {
     if (my !== seq) return;
     msgs = append ? msgs.concat(r.messages) : r.messages;
     next = r.next;
-    paint();
+    paint(append);
   };
   let qTimer;
   $('#line-q').addEventListener('input', (e) => { lineState.q = e.target.value; clearTimeout(qTimer); qTimer = setTimeout(() => load(false).catch((err) => toast(err.message, true)), 300); });
-  $('#line-more').onclick = () => load(true).catch((err) => toast(err.message, true));
-  $('#line-log').addEventListener('click', async (e) => {
+  log.addEventListener('click', async (e) => {
+    if (e.target.closest('#line-more')) { load(true).catch((err) => toast(err.message, true)); return; }
     const b = e.target.closest('[data-line-act]'); if (!b) return;
     const m = msgs.find((x) => x.id === +b.dataset.lineAct); if (!m) return;
-    try { if (await lineAction(m)) paint(); } catch (err) { toast(err.message, true); }
+    try { if (await lineAction(m)) paint(true); } catch (err) { toast(err.message, true); }
   });
   people = await apiJSON('GET', '/api/line/people').catch(() => []);
   paintTools();
