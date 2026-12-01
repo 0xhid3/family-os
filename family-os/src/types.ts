@@ -22,6 +22,8 @@ export interface Env {
   MAIL_FROM?: string;         // 送り手のアドレス(家族のドメインの os@ など。Worker の変数)
   LINE_CHANNEL_SECRET?: string; // Messaging API のチャネルシークレット。LINE の Webhook の署名を確かめる(secret。src/line-archive.ts)
   LINE_FORWARD_URL?: string;    // LINE の Webhook をそのまま渡す先(家庭秘書=Grok の LINE の Webhook。secret)
+  POPPINS_BASE?: string;        // テスト用。ポピンズの代わりに似せた画面へ向ける。通常は未設定(src/poppins.ts)
+  CREDENTIALS_KEY?: string;     // 画面で入れたパスワード(ポピンズなど)を暗号にする鍵。32バイトの base64(secret。src/secret-box.ts)
   LINE_DATA_API_BASE?: string;  // テスト用。http://localhost の にせの LINE だけ受け付ける
 }
 

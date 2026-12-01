@@ -561,6 +561,7 @@ async function route() {
     else if (head === 'tasks' && /^\d+$/.test(arg ?? '')) { await viewTasks(main); if (seq === routeSeq) openTaskPanel(Number(arg), () => { if (location.hash === `#/tasks/${arg}`) history.replaceState(null, '', '#/tasks'); }); }
     else if (head === 'albums' && /^\d+$/.test(arg ?? '')) await viewAlbum(main, Number(arg), Number(path.split('/')[2]) || null);
     else if (head === 'albums') await viewAlbums(main);
+    else if (head === 'mail' && arg === 'poppins') { await viewMail(main); if (seq === routeSeq) $('#mail-poppins')?.click(); }
     else await (routes[head] ?? viewHome)(main);
   } catch (e) {
     if (seq !== routeSeq) return;   // もう次の画面に移っている
@@ -4992,7 +4993,8 @@ async function viewRequests(main) {
 }
 
 async function viewMail(main) {
-  main.innerHTML = `${pageHead('メール', '家族メールに届いたメール。支払い・期限・更新などは「要対応」になります', '共通の機能')}
+  main.innerHTML = `${pageHead('メール', '家族メールに届いたメール。支払い・期限・更新などは「要対応」になります', '共通の機能', '<button class="fos-btn fos-btn--ghost fos-btn--sm" type="button" id="mail-poppins">ポピンズ</button>')}
+    <div id="mail-poppins-notice"></div>
     <section class="fos-card fos-card--pad"><div class="fos-seg" id="mail-filter">
       <button class="is-active" data-v="new">未処理</button><button data-v="action">要対応</button><button data-v="all">すべて</button></div></section>
     <section class="fos-card" id="mails"></section>`;
@@ -5017,7 +5019,66 @@ async function viewMail(main) {
     openId = +b.dataset.open; mark();
     openMailSheet(openId, { onChange: load, onClose: () => { openId = null; mark(); } });
   });
-  await load();
+  // ポピンズにログインできなくなっていたら、上に出す
+  const notice = async () => {
+    const p = await apiJSON('GET', '/api/poppins').catch(() => null);
+    const box = $('#mail-poppins-notice'); if (!box) return;
+    box.innerHTML = p?.account?.login_error ? `<div class="fos-notice fos-notice--error">ポピンズにログインできませんでした(${esc(p.account.login_error)})。<a href="#/mail/poppins">ID とパスワードを入れ直す</a></div>` : '';
+  };
+  $('#mail-poppins').addEventListener('click', () => openPoppinsSheet(notice));
+  await Promise.all([load(), notice()]);
+}
+
+// ───────── 保育園(ポピンズ)のログイン。メモリーのメールが届いたら、家族OSが読みに行く(親だけ。src/poppins.ts) ─────────
+const NURSERY_STATUS = { pending: ['まだ読んでいません', 'pending'], saved: ['読みました', 'done'], failed: ['読めませんでした', 'pending'] };
+async function openPoppinsSheet(after) {
+  const dlg = document.createElement('dialog');
+  dlg.className = 'fos-modal fos-sheet';
+  dlg.setAttribute('aria-label', 'ポピンズ');
+  dlg.innerHTML = `<div class="fos-skel-pad">${skel('lines', 5)}</div>`;
+  document.body.appendChild(dlg);
+  dlg.addEventListener('close', () => { dlg.remove(); if (location.hash === '#/mail/poppins') history.replaceState(null, '', '#/mail'); after?.(); });
+  dlg.addEventListener('click', (e) => { if (e.target === dlg || e.target.closest('[data-close]')) dlg.close(); });
+  dlg.showModal();
+  const paint = async () => {
+    let p;
+    try { p = await apiJSON('GET', '/api/poppins'); } catch (err) { dlg.innerHTML = `<div class="fos-notice fos-notice--error">${esc(err.message)}</div>`; return; }
+    if (!dlg.open) return;
+    const a = p.account;
+    const state = !p.key_ready ? '<div class="fos-notice fos-notice--error">暗号の鍵(CREDENTIALS_KEY)がまだないので、入れられません。管理者が Cloudflare に入れると使えます</div>'
+      : a?.login_error ? `<div class="fos-notice fos-notice--error">ログインできませんでした(${esc(a.login_error)})。パスワードを変えたときは、入れ直してください。入れ直すと、届いていたメモリーを読み直します</div>`
+      : a ? `<p class="fos-muted">${esc(a.updated_by ?? '')}さんが ${md(a.updated_at.slice(0, 10))} に入れました${a.last_ok_at ? `。最後にログインできたのは ${md(a.last_ok_at.slice(0, 10))}` : ''}</p>` : '';
+    const rows = p.memories.map((x) => { const [label, tone] = NURSERY_STATUS[x.status] ?? [x.status, 'pending']; return `<li>${x.day ? md(x.day) : '日付不明'}${x.child ? ` ${esc(x.child)}` : ''} <span class="fos-badge fos-badge--${tone}">${label}</span>${x.error && x.status !== 'saved' ? ` <span class="fos-muted">${esc(x.error)}</span>` : ''}</li>`; }).join('');
+    dlg.innerHTML = `
+      <div class="fos-cardhead"><h2 class="fos-h3">ポピンズ</h2><button class="fos-iconbtn" type="button" data-close aria-label="閉じる">${svg('M6 6l12 12M18 6 6 18')}</button></div>
+      <p class="fos-muted">「ポピンズメモリー」のメールが届いたら、家族OSがこの ID とパスワードでマイページにログインして、その日の様子を読みます。パスワードは暗号にしてしまい、画面には出しません。</p>
+      ${state}
+      <form class="fos-form" id="pp-form">
+        <label class="fos-field fos-field--full"><span>ID</span><input name="user_id" maxlength="20" autocomplete="off" required value="${esc(a?.user_id ?? '')}"></label>
+        <label class="fos-field fos-field--full"><span>パスワード</span><input name="password" type="password" autocomplete="new-password" maxlength="128" placeholder="${a ? '設定済み。変えるときだけ入れる' : ''}" ${a ? '' : 'required'}></label>
+        <div class="fos-notice fos-notice--error" id="pp-err" hidden></div>
+        <div class="fos-form__actions">${a ? '<button class="fos-btn fos-btn--ghost" type="button" id="pp-clear">消す</button>' : ''}<button class="fos-btn fos-btn--primary" ${p.key_ready ? '' : 'disabled'}>ログインを試して保存</button></div>
+      </form>
+      ${rows ? `<h3 class="fos-panel__h">届いたメモリー</h3><ul class="fos-insight__links">${rows}</ul>${p.memories.some((x) => x.status === 'failed') ? '<div class="fos-btnrow"><button class="fos-btn fos-btn--ghost fos-btn--sm" type="button" id="pp-retry">読めなかったものを読み直す</button></div>' : ''}` : ''}`;
+    $('#pp-form', dlg).onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target, btn = f.querySelector('.fos-btn--primary');
+      btn.disabled = true; btn.textContent = 'ログインしています…';
+      try {
+        const r = await apiJSON('POST', '/api/poppins', { user_id: f.user_id.value.trim(), password: f.password.value });
+        toast(r.saved ? `ログインできました。メモリーを${r.saved}件読みました` : 'ログインできました。保存しました');
+        await paint();
+      } catch (err) { const box = $('#pp-err', dlg); box.textContent = err.message; box.hidden = false; btn.disabled = false; btn.textContent = 'ログインを試して保存'; }   // シートの裏に隠れないよう、シートの中に出す
+    };
+    $('#pp-clear', dlg)?.addEventListener('click', async () => {
+      if (!(await askConfirm('ポピンズの ID とパスワードを消しますか？消すと、メモリーのメールが届いても読みに行きません'))) return;
+      try { await apiJSON('POST', '/api/poppins', { clear: true }); toast('消しました'); await paint(); } catch (err) { toast(err.message, true); }
+    });
+    $('#pp-retry', dlg)?.addEventListener('click', async () => {
+      try { const r = await apiJSON('POST', '/api/poppins/retry', {}); toast(r.saved ? `${r.saved}件読みました` : `読めませんでした${r.skipped ? `(${r.skipped})` : ''}`, !r.saved); await paint(); } catch (err) { toast(err.message, true); }
+    });
+  };
+  await paint();
 }
 // 受け取った時刻(D1 の UTC)を Date に
 const mailTime = (s) => (s.includes('T') ? s : `${s.replace(' ', 'T')}Z`);
@@ -6155,6 +6216,7 @@ const BELL_ICON = {
   request_decided: 'M5 12.5 10 17.5 19 7',
   mail: 'M4 6.5h16v11H4zM4 7l8 6 8-6',
   task_comment: 'M5 5.5h14v10H10l-4 3.5v-3.5H5z',
+  nursery: 'M4 10.5 12 5l8 5.5M6 9.5V19h12V9.5M10 19v-4.5h4V19',
   task_done: 'M5 12.5 10 17.5 19 7',
   task_update: 'M4.5 4.5h15v15h-15zM8 12h8M13 9l3 3-3 3',
   task_overdue: 'M12 7.5V12l3 2M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16z',

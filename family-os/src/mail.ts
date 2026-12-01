@@ -4,6 +4,7 @@ import type { Env } from './types';
 import { addDays, todayJST } from './time';
 import { transactionFromMail } from './finance';
 import { notifySafe } from './notify';
+import { queuePoppins } from './poppins';
 
 // 家族メールの受け口(Cloudflare Email Routing → この Worker)。
 //   1. まず夫婦の Gmail などに転送する(家族OS に何かあっても、メールは失われない)
@@ -66,7 +67,12 @@ export async function handleEmail(message: ForwardableEmailMessage, env: Env): P
     });
   }
 
-  // 6. 家計のメール(カードの利用通知など)なら、確認待ちの取引を作る
+  // 6. 保育園(ポピンズ)の日誌のメールなら、読みに行く日誌に入れる(読むのは src/index.ts から processPoppins)
+  if (saved) {
+    try { await queuePoppins(env, { mailId: saved.id, from: fromAddress, auth, subject, text, sentAt: email.date ? new Date(email.date).toISOString() : null }); } catch (e) { console.error('poppins queue failed', e); }
+  }
+
+  // 7. 家計のメール(カードの利用通知など)なら、確認待ちの取引を作る
   // 家計の取引は、DMARC が通った(差出人が確かな)メールからだけ作る
   if (saved && rule?.department_id === 'finance' && auth === 'pass') {
     try {

@@ -1,6 +1,7 @@
 import { handleDocFilesApi } from './doc-files';
 import { annotate, handleFeedApi } from './feed';
 import { handleAgentApi } from './agent-target';
+import { handlePoppinsApi } from './poppins';
 import type { Env, Member } from './types';
 import { hashToken, newToken } from './mcp';
 import { runTool, toolSpecs } from './tools';
@@ -166,6 +167,8 @@ export async function handleApi(req: Request, realEnv: Env, path: string, exec?:
   // デモモード(管理者だけ)。切り替えは本物の DB の権限で確かめる
   const canDemo = isAdmin(realMe) && demoAvailable(realEnv);
   if (path === '/api/demo' || path === '/api/demo/reset') return handleDemoApi(req, realEnv, path, canDemo);
+  // 保育園(ポピンズ)のログイン。デモの中でも本物の DB で(親だけ。src/poppins.ts)
+  if (path === '/api/poppins' || path === '/api/poppins/retry') { const r = await handlePoppinsApi(req, realEnv, realMe, path); if (r) return r; }
   // Web Push の端末の登録は、デモの中でも本物のアカウントに付ける
   if (path.startsWith('/api/push/')) return handlePushApi(req, realEnv, realMe, path);
   let env = realEnv, me = realMe;
