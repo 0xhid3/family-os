@@ -21,6 +21,11 @@ function textMessages(text: string) {
   return [{ type: 'text', text: text.length > MAX_TEXT ? text.slice(0, MAX_TEXT) + '…' : text }];
 }
 
+// 返信(受けた発言の replyToken で返す。通数に数えない。replyToken は1回だけ・受けてから短い間しか使えない)
+export function reply(env: Env, replyToken: string, text: string) {
+  return call(env, '/v2/bot/message/reply', { replyToken, messages: textMessages(text) });
+}
+
 // プッシュ(こちらから送る。プランの月の通数に数えられる)
 export function push(env: Env, to: string, text: string) {
   return call(env, '/v2/bot/message/push', { to, messages: textMessages(text) });

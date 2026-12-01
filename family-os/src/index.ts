@@ -18,7 +18,7 @@ import { syncCalendars } from './leisure';
 import { importBaby } from './baby-import';
 import { importFoods } from './weaning';
 import { albumImport } from './album-import';
-import { handleLineWebhook, retryLineMedia } from './line-archive';
+import { handleLineWebhook, handleLineMediaLink, retryLineMedia } from './line-archive';
 
 // Worker が返すすべての応答に付けるセキュリティのヘッダー(public/ の静的ファイルには public/_headers が付く)。
 // 応答がすでに決めているもの(写真の CSP など)は上書きしない
@@ -54,6 +54,8 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     if (url.pathname === '/logout' && req.method === 'POST') return handleLogout(req, env);
     // LINE の Webhook: 家族のグループの会話を残し、家庭秘書(Grok)にそのまま渡す(src/line-archive.ts)
     if (url.pathname === '/line/webhook') return handleLineWebhook(req, env, ctx);
+    // 家庭秘書が LINE の写真を開く、15分だけの URL(get_line_media が渡す)
+    if (req.method === 'GET' && url.pathname.startsWith('/line/media/')) return handleLineMediaLink(env, url.pathname);
     if (url.pathname.startsWith('/api/')) return handleApi(req, env, url.pathname, ctx);
     if (url.pathname.startsWith('/brand/')) { const r = await handleBrandAsset(req, env, url.pathname); if (r) return r; }
 
