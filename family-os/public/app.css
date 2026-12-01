@@ -349,6 +349,8 @@ a.fos-account__item { color: var(--text); text-decoration: none; }
 /* 幹(親のアイコンの線の続き)から、返信のアイコンへ曲がる枝 */
 .fos-reply::before { content: ""; position: absolute; box-sizing: border-box; left: var(--trunk); top: 0; width: 31px; height: 29px; border: 2px solid var(--border2); border-width: 0 0 2px 2px; border-bottom-left-radius: 12px; }
 .fos-reply:not(:last-child)::after { content: ""; position: absolute; box-sizing: border-box; left: var(--trunk); top: 0; bottom: 0; border-left: 2px solid var(--border2); }
+/* 投稿の下でないコメント欄(メールのメモなど)は、枝を出さない */
+.fos-thread--flat .fos-reply::before, .fos-thread--flat .fos-reply::after { display: none; }
 .fos-reply__body { min-width: 0; }
 .fos-reply__text { margin-top: 1px; font-size: 14.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
 .fos-pav { display: grid; place-items: center; flex: none; width: 32px; height: 32px; margin-top: 1px; border-radius: 50%; background: color-mix(in srgb, var(--av) 16%, var(--layer)); color: var(--av); font-size: 14px; font-weight: 700; }

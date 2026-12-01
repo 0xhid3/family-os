@@ -33,12 +33,12 @@ const BASE_INSTRUCTIONS = `家族の記録の仕組み(family-os)です。家族
 
 const DELEGATE_INSTRUCTIONS = `
 - このトークンは代理用です。どの道具にも acting_as に「いま話している家族の名前」を必ず入れてください。権限はその人のものになります。話している人がわからないときは、記録せずに聞き返してください。
-- LINE の発言から道具を呼ぶときは、line_user_id に発言者の LINE の userId(webhook の source.userId)を入れてください。家族OSからの依頼(ルーティン・提案へのコメント・議事録)で呼ぶときは、依頼に付いてきた run_token を入れてください。家族OSは名前ではなく、これで本人を確かめます。
+- LINE の発言から道具を呼ぶときは、line_user_id に発言者の LINE の userId(webhook の source.userId)を入れてください。家族OSからの依頼(ルーティン・提案へのコメント・メールのメモ・議事録)で呼ぶときは、依頼に付いてきた run_token を入れてください。家族OSは名前ではなく、これで本人を確かめます。
 - 代理のトークンでは、管理者だけの操作(ルーティンやメールのルールの追加・変更など)と、消す操作はできません。頼まれたら「画面で、本人がログインしてやってね」と返してください。`;
 
 const ACTING_AS = { type: 'string', description: 'いま話している家族の名前(代理のトークンでは必須)' };
 const LINE_USER_ID = { type: 'string', description: 'LINE の発言から呼ぶときは、その発言者の userId(LINE の webhook の source.userId。U で始まる33文字)。分かるときは必ず入れる' };
-const RUN_TOKEN = { type: 'string', description: '家族OSからの依頼(ルーティン・コメントへの返信・議事録)で呼ぶときは、その依頼に付いてきた run_token' };
+const RUN_TOKEN = { type: 'string', description: '家族OSからの依頼(ルーティン・コメントやメモへの返信・議事録)で呼ぶときは、その依頼に付いてきた run_token' };
 
 // 代理のトークンでは使わせない道具。acting_as は名乗った名前でしかなく、本人だと確かめられないため、
 // 家族の承認・権限の変更と、外の URL を読みに行く外部カレンダーの登録は、家族OSの画面(本人のログイン)でだけ行う
