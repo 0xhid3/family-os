@@ -41,7 +41,7 @@ export const mailNoteToolSpecs: ToolSpec[] = [
     description: '家族メールの1通にメモを残す(親だけ)。メールの画面とタイムラインのメールの投稿に、書いた人と日時つきで出る。本文は Markdown で表示される。',
     parameters: S({
       id: int('メールの id'), body: str('メモ(Markdown。手順は「1. 」で1行ずつ、リンクは [ページの名前](URL) の形で)'),
-      as_secretary: { type: 'boolean', description: '家庭秘書として返信を書くとき true(comment.mention の依頼が来たときの返信)。家族の名前ではなく「家庭秘書」の名前で出る。代理のトークンからだけ使える' },
+      as_secretary: { type: 'boolean', description: '家庭秘書が自分で調べたこと・答え・まとめを書くときは true(LINE で頼まれて書くときも)。「家庭秘書」の名前で出る。家族が言ったことをそのまま残すときは付けない。代理のトークンからだけ使える' },
     }, ['id', 'body']),
   },
 ];

@@ -45,7 +45,7 @@ export const insightActionToolSpecs: ToolSpec[] = [
     description: '提案(以前の呼び名は「お知らせ」)にコメントを書く(感想・疑問・決めたこと・保留の理由など)。書いた人と日時が残る。本文は Markdown で表示される(改行・空行で段落・「1. 」の番号付きの手順・「- 」の箇条書き・**太字**・[ページの名前](URL) のリンク)。',
     parameters: S({
       id: int('提案の id'), body: str('コメント(Markdown。手順は「1. 」で1行ずつ、リンクは [ページの名前](URL) の形で。URL をそのまま書かない)'),
-      as_secretary: { type: 'boolean', description: '家庭秘書として返信を書くとき true(insight.comment の依頼が来たときの返信)。家族の名前ではなく「家庭秘書」の名前で出る。代理のトークンからだけ使える' },
+      as_secretary: { type: 'boolean', description: '家庭秘書が自分で調べたこと・答え・まとめを書くときは true(LINE で頼まれて書くときも)。「家庭秘書」の名前で出る。家族が言ったことをそのまま残すときは付けない。代理のトークンからだけ使える(insight.comment の依頼への返信も)' },
     }, ['id', 'body']),
   },
 ];
