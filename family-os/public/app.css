@@ -1184,7 +1184,7 @@ body.is-signed-out .fos-main { margin-left: 0; }
 .fos-pre { white-space: pre-wrap; margin: 4px 0 0; }
 .fos-fr__resp { margin: 6px 0 0; font-size: 13px; }
 /* タスク: 状態の切り替えと、右から開く詳しい表示 */
-.fos-table--tasks .fos-table__head, .fos-table--tasks .fos-table__row { grid-template-columns: 44px 96px minmax(0, 1fr) 130px 90px 116px; }
+.fos-table--tasks .fos-table__head, .fos-table--tasks .fos-table__row { grid-template-columns: 44px 96px minmax(0, 1fr) 130px 140px 116px; }
 .fos-table--tasks .fos-table__row { cursor: pointer; }
 .fos-table__state { padding-top: 9px !important; padding-bottom: 9px !important; }
 .fos-table__cmt { display: inline-flex; align-items: center; gap: 3px; margin-left: 8px; color: var(--text2); font-size: 11.5px; font-weight: 500; }
@@ -1213,12 +1213,13 @@ body.is-signed-out .fos-main { margin-left: 0; }
 :has(> .fos-table--tasks) { container-type: inline-size; }
 @container (max-width: 600px) {
   .fos-table--tasks .fos-table__head { display: none; }
-  .fos-table--tasks .fos-table__row { grid-template-columns: 40px minmax(0, 1fr) auto; grid-template-areas: 'chk title state' 'chk meta meta'; }
+  .fos-table--tasks .fos-table__row { grid-template-columns: 40px minmax(0, 1fr) auto; grid-template-areas: 'chk title state' 'chk meta who'; }
   .fos-table--tasks .fos-table__row > :nth-child(1) { grid-area: chk; }
   .fos-table--tasks .fos-table__row > :nth-child(3) { grid-area: title; }
   .fos-table--tasks .fos-table__row > :nth-child(6) { grid-area: state; }
   .fos-table--tasks .fos-table__row > :nth-child(2) { grid-area: meta; padding-top: 0 !important; font-size: 12px; }
-  .fos-table--tasks .fos-table__row > :nth-child(4), .fos-table--tasks .fos-table__row > :nth-child(5) { display: none; }
+  .fos-table--tasks .fos-table__row > :nth-child(4) { display: none; }
+  .fos-table--tasks .fos-table__row > :nth-child(5) { grid-area: who; justify-self: end; padding-top: 0 !important; }
   .fos-table--tasks .fos-table__row > :nth-child(3), .fos-table--tasks .fos-table__row > :nth-child(6) { padding-top: 12px; }
 }
 @media (max-width: 700px) { .fos-panel { padding: 14px 18px 40px; } }
@@ -2057,3 +2058,54 @@ section.fos-card:not(.fos-card--pad) > .fos-skel, .fos-feed .fos-skel--feed { pa
 .fos-albumcard__new { display: inline-block; margin-right: 6px; padding: 1px 6px; border-radius: 6px; background: var(--link); color: #fff; font-size: 11px; font-weight: 700; vertical-align: 1px; }
 .fos-memories__grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 10px 0 8px; }
 .fos-memories__grid .fos-tile { aspect-ratio: 1; }
+
+/* ───────── タスク: 依頼の向き・期限の札・ホームのタスクボード ───────── */
+.fos-pav--xs { width: 18px; height: 18px; margin: 0; font-size: 10px; }
+.fos-flow { display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--text2); font-size: 12px; white-space: nowrap; }
+.fos-flow .fos-pav { margin-right: 1px; }
+.fos-flow__arrow { flex: none; width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: 0.7; }
+.fos-flow--in { color: var(--info); font-weight: 600; }      /* 自分が頼まれた */
+.fos-flow--out { color: var(--await, #8a5a00); font-weight: 600; }  /* 自分が頼んだ */
+.fos-flow--none { font-style: italic; }
+.fos-due { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; background: var(--layer3); color: var(--text2); font-size: 11.5px; white-space: nowrap; }
+.fos-due--late { background: color-mix(in srgb, var(--neg) 12%, var(--layer)); color: var(--neg); font-weight: 600; }
+.fos-due--today { background: color-mix(in srgb, #e8890c 16%, var(--layer)); color: #b35f00; font-weight: 600; }
+.fos-badge--doing { background: var(--info-bg); color: var(--info); }
+
+.fos-board { display: grid; gap: 14px; padding: 14px 16px 18px; }
+.fos-board__bar .fos-seg { width: 100%; }
+.fos-seg__n { margin-left: 6px; color: var(--text2); font-size: 11.5px; font-weight: 500; }
+.fos-board__stats { display: flex; flex-wrap: wrap; gap: 8px; }
+.fos-board__stats > * { display: inline-flex; align-items: baseline; gap: 4px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--layer); color: var(--text2); font: inherit; font-size: 12px; }
+.fos-board__stats strong { color: var(--text); font-size: 17px; font-variant-numeric: tabular-nums; }
+.fos-board__stats .is-late { border-color: color-mix(in srgb, var(--neg) 35%, var(--border)); }
+.fos-board__stats .is-late strong { color: var(--neg); }
+.fos-board__stats button { cursor: pointer; }
+.fos-board__group h3, .fos-board__fold > summary { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; color: var(--text2); font-size: 12.5px; font-weight: 700; letter-spacing: 0.02em; }
+.fos-board__group h3 span, .fos-board__fold > summary span { padding: 0 7px; border-radius: 999px; background: var(--layer3); font-size: 11px; font-weight: 600; }
+.fos-board__group--late h3 { color: var(--neg); }
+.fos-board__fold > summary { cursor: pointer; list-style: none; padding: 4px 0; }
+.fos-board__fold > summary::-webkit-details-marker { display: none; }
+.fos-board__fold > summary::before { content: '›'; display: inline-block; width: 10px; transition: transform 0.15s; }
+.fos-board__fold[open] > summary::before { transform: rotate(90deg); }
+.fos-board__foot { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 12px; }
+.fos-board__foot .fos-disclosure { flex: 1 1 260px; }
+.fos-board__foot .fos-link { padding-top: 6px; font-size: 13px; }
+
+.fos-trows { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border2); border-radius: 14px; overflow: hidden; background: var(--layer); }
+.fos-trow { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 12px; align-items: start; padding: 11px 14px; cursor: pointer; }
+.fos-trow + .fos-trow { border-top: 1px solid var(--border); }
+.fos-trow:hover { background: var(--layer2); }
+.fos-trow__main { display: grid; gap: 5px; min-width: 0; }
+.fos-trow__title { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 14.5px; font-weight: 600; line-height: 1.35; }
+.fos-trow__title > span { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.fos-trow.is-done .fos-trow__title { color: var(--text2); text-decoration: line-through; text-decoration-color: var(--border2); }
+.fos-trow__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.fos-trow__meta .fos-badge { margin-left: 0; }
+.fos-trow__cmt { display: inline-flex; align-items: center; gap: 3px; color: var(--text2); font-size: 12px; }
+.fos-trow__cmt svg { width: 13px; height: 13px; }
+
+.fos-panel__flow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 2px 0 10px; font-size: 13px; }
+.fos-panel__flow .fos-flow { font-size: 13px; }
+.fos-panel__hint { margin: -4px 0 12px; color: var(--text2); font-size: 12px; }
+.fos-table__who .fos-flow { font-size: 12.5px; }

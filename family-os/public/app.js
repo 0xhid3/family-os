@@ -558,6 +558,7 @@ async function route() {
     else if (head === 'finance') await viewFinance(main, arg || 'pl');
     else if (head === 'routines') await viewRoutines(main, arg);
     else if (head === 'insights' && /^\d+$/.test(arg ?? '')) await viewInsight(main, Number(arg));
+    else if (head === 'tasks' && /^\d+$/.test(arg ?? '')) { await viewTasks(main); if (seq === routeSeq) openTaskPanel(Number(arg), () => { if (location.hash === `#/tasks/${arg}`) history.replaceState(null, '', '#/tasks'); }); }
     else if (head === 'albums' && /^\d+$/.test(arg ?? '')) await viewAlbum(main, Number(arg), Number(path.split('/')[2]) || null);
     else if (head === 'albums') await viewAlbums(main);
     else await (routes[head] ?? viewHome)(main);
@@ -844,7 +845,7 @@ function feedItem(it) {
   switch (it.type) {
     case 'task_added':
       verb = actor ? `${actor}が${fromInsight ? '提案から' : ''}タスクを追加` : 'タスク';
-      quote = [it.d1 && `期限 ${when(it.d1)}`, it.d2 && `担当 ${esc(it.d2)}`, REPEAT_LABEL[it.d5] && `${REPEAT_LABEL[it.d5]}くり返し`].filter(Boolean).join(' · ');
+      quote = [it.d1 && `期限 ${when(it.d1)}`, it.d2 && (it.actor && it.actor !== it.d2 ? `${actor}→${esc(it.d2)}に依頼` : `担当 ${esc(it.d2)}`), REPEAT_LABEL[it.d5] && `${REPEAT_LABEL[it.d5]}くり返し`].filter(Boolean).join(' · ');
       if (it.d3 === 'open') action = `<button class="fos-btn fos-btn--ghost fos-btn--sm" data-done="${it.id}">${svg('m6 12.5 4 4 8-9')}完了にする</button>`;
       else if (it.d3 === 'done') action = '<span class="fos-badge fos-badge--done">完了</span>';
       if (fromInsight) action = `${insightMini(fromInsight)}<div>${action}</div>`;
@@ -1009,8 +1010,12 @@ function taskGroupItem(g) {
   const li = [...rows.values()].map(({ it, added, done }) => {
     const base = done ?? added;
     const isDone = !!done || base.d3 === 'done';
-    const who = done ? `${done.actor ? `${esc(done.actor)}さんが` : ''}完了` : `${added.actor ? `${esc(added.actor)}さんが` : ''}追加`;
-    const meta = [who, base.d2 && !done && `担当 ${esc(base.d2)}`, base.d1 && `期限 ${when(base.d1)}`, ago(base.at)].filter(Boolean).join(' · ');
+    const req = added?.actor ?? done?.d5;   // 依頼した人(作った人)
+    const asg = base.d2;
+    const flow = req && asg && req !== asg ? `${esc(req)}→${esc(asg)}` : '';
+    const who = done ? `${done.actor ? `${esc(done.actor)}さんが` : ''}完了${flow ? `(${flow}の依頼)` : ''}`
+      : flow ? `${flow}に依頼` : `${added.actor ? `${esc(added.actor)}さんが` : ''}追加${asg ? ` · 担当 ${esc(asg)}` : ''}`;
+    const meta = [who, base.d1 && `期限 ${when(base.d1)}`, ago(base.at)].filter(Boolean).join(' · ');
     return `<li class="fos-tline ${isDone ? 'is-done' : ''}">
         <span class="fos-tline__mark">${isDone ? svg('m6 12.5 4 4 8-9') : ''}</span>
         <div class="fos-tline__main"><button type="button" class="fos-tline__title" data-task-open="${it.id}">${esc(base.title)}</button><span class="fos-tline__meta">${meta}${base.cc ? ` · ${svg(CMT_ICON)}${base.cc}` : ''}</span></div>
@@ -1224,6 +1229,7 @@ async function viewHome(main) {
   const shown = new Set();   // 出した提案(返信で上がった提案が、次のページにもう一度出ないように)
   const feed = $('#feed'), more = $('#feed-more');
   const load = async (append) => {
+    if (kind === 'tasks') { more.hidden = true; feed.innerHTML = '<div></div>'; await renderTaskBoard(feed.firstChild); return; }
     if (!append) { feed.innerHTML = skel('feed', 3); shown.clear(); }
     const q = new URLSearchParams({ kind }); if (append && next) q.set('before', next);
     const data = await getJSON(`/api/timeline?${q}`);
@@ -1240,6 +1246,7 @@ async function viewHome(main) {
   wireMailActions(feed);
   wireSwipe(feed, () => load(false));
   feed.addEventListener('click', (e) => {
+    if (e.target.closest('.fos-board')) return;   // タスクのタブは renderTaskBoard が受ける
     const h = e.target.closest('[data-hide]');
     if (h) { hidePost(h.closest('.fos-post'), () => load(false)); return; }
     const lb = e.target.closest('[data-like]');
@@ -1250,6 +1257,7 @@ async function viewHome(main) {
     if (t) openTaskPanel(+t.dataset.taskOpen, () => {});
   });
   feed.addEventListener('click', async (e) => {
+    if (e.target.closest('.fos-board')) return;
     const b = e.target.closest('[data-done]'); if (!b) return;
     b.disabled = true;
     // 繰り返しのタスクは次の回が自動で作られる。押し直して先の回まで完了にしないよう、次の回の期限を伝える
@@ -1286,6 +1294,107 @@ async function viewHome(main) {
 }
 
 // ───────── タスク ─────────
+// だれから だれへの依頼か(作った人 → 担当)。自分で作った自分のタスクは担当だけ
+const ARROW = 'M5 12h13M13 7l5 5-5 5';
+function taskFlow(x, { short = false } = {}) {
+  const me = state.ctx.me.name;
+  const nm = (n) => (n === me ? '自分' : esc(n));
+  const from = x.created_by, to = x.assignee;
+  if (!to) return `<span class="fos-flow fos-flow--none">${from ? `${nm(from)} · ` : ''}担当なし</span>`;
+  if (!from || from === to) return `<span class="fos-flow">${short ? '' : personAv(to, 'fos-pav--xs')}${nm(to)}</span>`;
+  const cls = to === me ? 'fos-flow--in' : from === me ? 'fos-flow--out' : '';
+  return `<span class="fos-flow ${cls}" title="${esc(from)}さんから${esc(to)}さんへの依頼">${short ? '' : personAv(from, 'fos-pav--xs')}${nm(from)}<svg class="fos-flow__arrow" viewBox="0 0 24 24" aria-label="から"><path d="${ARROW}"/></svg>${short ? '' : personAv(to, 'fos-pav--xs')}${nm(to)}</span>`;
+}
+// 期限の札: 遅れ(赤)・今日(橙)・明日以降
+function dueTag(x) {
+  if (!x.due_date) return '';
+  const t = today();
+  if (x.status === 'open' && x.due_date < t) {
+    const n = Math.round((Date.parse(t) - Date.parse(x.due_date)) / 86400000);
+    return `<span class="fos-due fos-due--late">${md(x.due_date)} · ${n}日遅れ</span>`;
+  }
+  if (x.status === 'open' && x.due_date === t) return '<span class="fos-due fos-due--today">今日まで</span>';
+  return `<span class="fos-due">${when(x.due_date)}</span>`;
+}
+
+// ホームの「タスク」タブ: 時系列ではなく、いま手をつけるものを期限ごとに並べる
+const BOARD_VIEWS = [['mine', '自分の担当'], ['req', '依頼したもの'], ['all', '全員']];
+function boardRow(x) {
+  const done = x.status === 'done';
+  const st = taskState(x);
+  return `<li class="fos-trow ${done ? 'is-done' : ''}" data-task-open="${x.id}">
+    <button class="fos-check ${done ? 'is-on' : ''}" data-toggle="${x.id}" data-status="${x.status}" aria-label="${done ? '未完了に戻す' : '完了にする'}">${svg('m6 12.5 4 4 8-9')}</button>
+    <div class="fos-trow__main">
+      <div class="fos-trow__title">${deptDot(x.department)}<span>${esc(x.title)}</span></div>
+      <div class="fos-trow__meta">${taskFlow(x)}${done ? `<span class="fos-due">${x.completed_by ? `${esc(x.completed_by === state.ctx.me.name ? '自分' : x.completed_by)}が` : ''}完了 ${ago(x.completed_at)}</span>` : dueTag(x)}${st === 'doing' ? '<span class="fos-badge fos-badge--doing">進行中</span>' : ''}${x.recurrence ? `<span class="fos-badge">${REPEAT_LABEL[x.recurrence] ?? ''}</span>` : ''}${x.comments ? `<span class="fos-trow__cmt">${svg('M5 5.5h14v10H10l-4 3.5v-3.5H5z')}${x.comments}</span>` : ''}</div>
+    </div>
+  </li>`;
+}
+async function renderTaskBoard(box) {
+  const me = state.ctx.me.name;
+  let view = localStorage.getItem('fos-board-view') || 'mine';
+  if (!BOARD_VIEWS.some(([k]) => k === view)) view = 'mine';
+  const t = today();
+  box.classList.add('fos-board-wrap');
+  box.innerHTML = `<div class="fos-board">${skel('rows', 4)}</div>`;
+  let all;
+  try { all = await api('list_tasks', { done_since: addDays(t, -7) }); } catch (err) { box.innerHTML = `<div class="fos-notice fos-notice--error">${esc(err.message)}</div>`; return; }
+  if (!box.isConnected) return;
+  const inView = (x, v) => v === 'mine' ? x.assignee === me : v === 'req' ? x.created_by === me && x.assignee !== me : true;
+  const paint = () => {
+    const rows = all.filter((x) => inView(x, view));
+    const open = rows.filter((x) => x.status === 'open');
+    const someday = open.filter((x) => x.progress === 'someday');
+    const act = open.filter((x) => x.progress !== 'someday');
+    const wk = addDays(t, 7);
+    const groups = [
+      ['late', '遅れ', act.filter((x) => x.due_date && x.due_date < t)],
+      ['today', '今日', act.filter((x) => x.due_date === t)],
+      ['week', '7日以内', act.filter((x) => x.due_date > t && x.due_date <= wk)],
+      ['later', 'それより先', act.filter((x) => x.due_date > wk)],
+      ['none', '期限なし', act.filter((x) => !x.due_date)],
+    ].filter(([, , xs]) => xs.length);
+    const done = rows.filter((x) => x.status === 'done').sort((a, b) => String(b.completed_at).localeCompare(String(a.completed_at)));
+    const cnt = (v) => all.filter((x) => x.status === 'open' && x.progress !== 'someday' && inView(x, v)).length;
+    const late = act.filter((x) => x.due_date && x.due_date < t).length;
+    const waiting = all.filter((x) => x.status === 'open' && inView(x, 'req')).length;
+    box.innerHTML = `<div class="fos-board">
+      <div class="fos-board__bar">
+        <div class="fos-seg fos-seg--fill" role="tablist">${BOARD_VIEWS.map(([k, l]) => `<button class="${k === view ? 'is-active' : ''}" data-view="${k}" role="tab" aria-selected="${k === view}">${l}<span class="fos-seg__n">${cnt(k)}</span></button>`).join('')}</div>
+      </div>
+      <div class="fos-board__stats">
+        <span class="${late ? 'is-late' : ''}"><strong>${late}</strong>遅れ</span>
+        <span><strong>${act.filter((x) => x.due_date === t).length}</strong>今日まで</span>
+        <span><strong>${act.filter((x) => x.due_date > t && x.due_date <= wk).length}</strong>7日以内</span>
+        ${view !== 'req' && waiting ? `<button type="button" data-view="req"><strong>${waiting}</strong>依頼中</button>` : ''}
+      </div>
+      ${groups.length ? groups.map(([k, l, xs]) => `<section class="fos-board__group fos-board__group--${k}"><h3>${l}<span>${xs.length}</span></h3><ul class="fos-trows">${xs.map(boardRow).join('')}</ul></section>`).join('')
+        : emptyState(view === 'req' ? '人に頼んでいるタスクはありません' : 'まだ済んでいないタスクはありません')}
+      ${someday.length ? `<details class="fos-board__group fos-board__fold"><summary>いつかやる<span>${someday.length}</span></summary><ul class="fos-trows">${someday.map(boardRow).join('')}</ul></details>` : ''}
+      ${done.length ? `<details class="fos-board__group fos-board__fold"><summary>この7日で完了<span>${done.length}</span></summary><ul class="fos-trows">${done.map(boardRow).join('')}</ul></details>` : ''}
+      <div class="fos-board__foot">${addTaskForm()}<a class="fos-link" href="#/tasks">表で見る・絞り込む</a></div>
+    </div>`;
+    wireAddTask(box, load);
+  };
+  const load = async () => { all = await api('list_tasks', { done_since: addDays(today(), -7) }); paint(); };
+  box.onclick = async (e) => {
+    const v = e.target.closest('[data-view]');
+    if (v) { view = v.dataset.view; localStorage.setItem('fos-board-view', view); paint(); return; }
+    const b = e.target.closest('[data-toggle]');
+    if (b) {
+      b.disabled = true;
+      const reopen = b.dataset.status === 'done';
+      try { const r = await api('update_task', { id: +b.dataset.toggle, status: reopen ? 'open' : 'done' }); toast(reopen ? '未完了に戻しました' : r.next_due ? `完了にしました。次の回(${when(r.next_due)})を作りました` : '完了にしました'); await load(); }
+      catch (err) { b.disabled = false; toast(err.message, true); }
+      return;
+    }
+    if (e.target.closest('a, button, select, input, textarea, summary, form')) return;
+    const row = e.target.closest('[data-task-open]');
+    if (row) openTaskPanel(+row.dataset.taskOpen, load);
+  };
+  paint();
+}
+
 // タスクの状態: 未完了(open)の中に いつかやる・未着手・進行中、ほかに 完了・中止
 const TASK_STATES = [['someday', 'いつかやる'], ['todo', '未着手'], ['doing', '進行中'], ['done', '完了'], ['cancelled', '中止']];
 const taskState = (x) => (x.status === 'done' ? 'done' : x.status === 'cancelled' ? 'cancelled' : x.progress || 'todo');
@@ -1295,14 +1404,14 @@ function taskRows(tasks) {
   const t = today();
   if (!tasks.length) return emptyState('タスクはありません');
   return `<div class="fos-table fos-table--tasks" role="table">
-    <div class="fos-table__head" role="row"><span role="columnheader"></span><span role="columnheader">期限</span><span role="columnheader">やること</span><span role="columnheader">部門</span><span role="columnheader">担当</span><span role="columnheader">状態</span></div>
+    <div class="fos-table__head" role="row"><span role="columnheader"></span><span role="columnheader">期限</span><span role="columnheader">やること</span><span role="columnheader">部門</span><span role="columnheader">依頼 → 担当</span><span role="columnheader">状態</span></div>
     ${tasks.map((x) => `
       <div class="fos-table__row ${x.status !== 'open' ? 'is-done' : ''}" role="row" data-task-open="${x.id}">
         <span role="cell"><button class="fos-check ${x.status === 'done' ? 'is-on' : ''}" data-toggle="${x.id}" data-status="${x.status}" aria-label="${x.status === 'done' ? '未完了に戻す' : '完了にする'}">${svg('m6 12.5 4 4 8-9')}</button></span>
-        <span role="cell" class="fos-table__date ${x.status === 'open' && x.due_date && x.due_date < t ? 'is-late' : ''}">${x.due_date ? when(x.due_date) : '—'}</span>
+        <span role="cell" class="fos-table__date ${x.status === 'open' && x.due_date && x.due_date < t ? 'is-late' : ''}">${x.due_date ? (x.status === 'open' && x.due_date < t ? dueTag(x) : when(x.due_date)) : '—'}</span>
         <span role="cell" class="fos-table__title">${x.kind === 'shopping' ? '<span class="fos-badge">買い物</span>' : ''}${esc(x.title)}${x.recurrence ? `<span class="fos-badge">${{ daily: '毎日', weekly: '毎週', monthly: '毎月', yearly: '毎年' }[x.recurrence]}</span>` : ''}${x.comments ? `<span class="fos-table__cmt">${svg('M5 5.5h14v10H10l-4 3.5v-3.5H5z')}${x.comments}</span>` : ''}${x.notes ? `<span class="fos-table__note">${esc(x.notes)}</span>` : ''}</span>
         <span role="cell">${deptChip(x.department)}</span>
-        <span role="cell" class="fos-table__who">${esc(x.assignee ?? '—')}</span>
+        <span role="cell" class="fos-table__who">${taskFlow(x, { short: true })}</span>
         <span role="cell" class="fos-table__state">${stateSelect(x)}</span>
       </div>`).join('')}
   </div>`;
@@ -1350,6 +1459,8 @@ async function openTaskPanel(id, onChange) {
     panel.innerHTML = `
       <div class="fos-panel__top"><span class="fos-muted">${deptChip(t.department)}</span><button class="fos-iconbtn" data-close aria-label="閉じる">${svg('M7 7l10 10M17 7 7 17')}</button></div>
       <textarea class="fos-panel__title" rows="1" ${ro ? 'readonly' : ''} aria-label="やること">${esc(t.title)}</textarea>
+      <div class="fos-panel__flow">${t.created_by && t.assignee && t.created_by !== t.assignee ? `<span class="fos-muted">依頼</span>` : ''}${taskFlow(t)}${t.status === 'open' ? dueTag(t) : ''}</div>
+      ${t.created_by && t.assignee && t.created_by !== t.assignee ? `<p class="fos-panel__hint">コメント・完了・期限の変更は${esc(t.created_by === state.ctx.me.name ? t.assignee : t.created_by)}さんにも通知されます</p>` : ''}
       <div class="fos-panel__props">
         ${stateSelect(t).replace('data-state=', 'data-p-state=')}
         <select class="fos-select--sm" data-p-assignee ${ro ? 'disabled' : ''} aria-label="担当"><option value="">担当なし</option>${state.ctx.family.map((m) => `<option ${m.name === t.assignee ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select>
@@ -1366,8 +1477,8 @@ async function openTaskPanel(id, onChange) {
         <div class="fos-form__actions"><button class="fos-btn fos-btn--primary fos-btn--sm">コメントする</button>${ro || t.status === 'done' ? '' : '<button type="button" class="fos-btn fos-btn--ghost fos-btn--sm" data-p-comment-done>書いて完了</button>'}</div></form>
       <h3 class="fos-panel__h">アクティビティ</h3>
       <ul class="fos-panel__activity">
-        <li><strong>${esc(t.created_by ?? '')}</strong> 作成 <span class="fos-muted">${stamp(t.created_at)}${t.source ? ` · ${esc(t.source)}から` : ''}</span></li>
-        ${t.completed_at ? `<li>完了 <span class="fos-muted">${stamp(t.completed_at)}</span></li>` : ''}
+        <li><strong>${esc(t.created_by ?? '')}</strong> ${t.assignee && t.created_by && t.assignee !== t.created_by ? `${esc(t.assignee)}さんに依頼` : '作成'} <span class="fos-muted">${stamp(t.created_at)}${t.source ? ` · ${esc(t.source)}から` : ''}</span></li>
+        ${t.completed_at ? `<li>${t.completed_by ? `<strong>${esc(t.completed_by)}</strong> ` : ''}完了 <span class="fos-muted">${stamp(t.completed_at)}</span></li>` : ''}
       </ul>`;
     const title = panel.querySelector('.fos-panel__title');
     const fit = () => { title.style.height = 'auto'; title.style.height = `${title.scrollHeight}px`; }; fit();
@@ -1432,17 +1543,19 @@ async function viewTasks(main) {
 
   let all = [];
   const paint = () => {
-    const rows = all.filter((x) => (!filt.dept || x.department === filt.dept) && (!filt.who || x.assignee === filt.who) && (!filt.q || x.title.includes(filt.q)));
+    const me = state.ctx.me.name;
+    const whoOk = (x) => !filt.who || (filt.who === '@req' ? x.created_by === me && x.assignee !== me : x.assignee === filt.who);
+    const rows = all.filter((x) => (!filt.dept || x.department === filt.dept) && whoOk(x) && (!filt.q || x.title.includes(filt.q)));
     $('#count').innerHTML = `<strong>${rows.length}</strong> 件`;
     // 狭い画面では条件をたたんで、いまの条件だけを1行で見せる
-    $('#f-sum').textContent = [filt.who ? (filt.who === state.ctx.me.name ? '自分' : filt.who) : '全員', filt.dept || '', filt.done ? '完了も' : '未完了', `${rows.length}件`].filter(Boolean).join(' · ');
+    $('#f-sum').textContent = [filt.who === '@req' ? '自分が依頼' : filt.who ? (filt.who === state.ctx.me.name ? '自分' : filt.who) : '全員', filt.dept || '', filt.done ? '完了も' : '未完了', `${rows.length}件`].filter(Boolean).join(' · ');
     $('#task-table').innerHTML = taskRows(rows);
     const n = (d) => all.filter((x) => x.department === d).length;
     $('#f-dept').innerHTML = `<button class="fos-chip ${!filt.dept ? 'is-active' : ''}" data-v="">すべて</button>` +
       DEPTS.filter((d) => state.isParent || d.key !== 'finance').map((d) => `<button class="fos-chip ${filt.dept === d.name ? 'is-active' : ''}" data-v="${d.name}">${deptDot(d.name)}${d.name}<span class="fos-chip__n">${n(d.name)}</span></button>`).join('');
   };
   const load = async () => { all = await api('list_tasks', { include_done: filt.done }); paint(); };
-  $('#f-who').innerHTML = `<button class="${!filt.who ? 'is-active' : ''}" data-v="">全員</button>` + state.ctx.family.map((m) => `<button class="${filt.who === m.name ? 'is-active' : ''}" data-v="${esc(m.name)}">${esc(m.name)}${m.name === state.ctx.me.name ? '(自分)' : ''}</button>`).join('');
+  $('#f-who').innerHTML = `<button class="${!filt.who ? 'is-active' : ''}" data-v="">全員</button>` + state.ctx.family.map((m) => `<button class="${filt.who === m.name ? 'is-active' : ''}" data-v="${esc(m.name)}">${esc(m.name)}${m.name === state.ctx.me.name ? '(自分)' : ''}</button>`).join('') + `<button class="${filt.who === '@req' ? 'is-active' : ''}" data-v="@req">自分が依頼</button>`;
   const seg = (id, fn) => $(id).addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; $(id).querySelectorAll('button').forEach((x) => x.classList.toggle('is-active', x === b)); fn(b.dataset.v); });
   seg('#f-who', (v) => { filt.who = v; paint(); });
   seg('#f-done', async (v) => { filt.done = !!v; await load(); });
@@ -6042,6 +6155,9 @@ const BELL_ICON = {
   request_decided: 'M5 12.5 10 17.5 19 7',
   mail: 'M4 6.5h16v11H4zM4 7l8 6 8-6',
   task_comment: 'M5 5.5h14v10H10l-4 3.5v-3.5H5z',
+  task_done: 'M5 12.5 10 17.5 19 7',
+  task_update: 'M4.5 4.5h15v15h-15zM8 12h8M13 9l3 3-3 3',
+  task_overdue: 'M12 7.5V12l3 2M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16z',
   comment: 'M5 5.5h14v10H10l-4 3.5v-3.5H5z',
   like: 'M12 20s-7-4.3-7-9.5a4 4 0 0 1 7-2.6 4 4 0 0 1 7 2.6C19 15.7 12 20 12 20z',
   event_assigned: 'M4.5 5.5h15v14h-15zM4.5 10h15M9 3.5v4M15 3.5v4',

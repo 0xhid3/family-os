@@ -19,6 +19,7 @@ import { routineRunToolSpecs, routineRunHandlers, logCompletion, recentRunsByRou
 import { schoolRunToolSpecs, schoolRunHandlers, afterEventChange } from './school-run';
 import { lineArchiveToolSpecs, lineArchiveHandlers } from './line-archive';
 import { hasPush, notify, notifySafe } from './notify';
+import { notifyTaskChange, taskUrl, type TaskRow } from './task-notify';
 import { avatarUrl } from './member-avatar';
 
 // LLM が DB に触る唯一の入り口。LLM の記憶にデータは置かない。
@@ -59,6 +60,8 @@ export const toolSpecs: ToolSpec[] = [
       department: DEPT,
       due_by: DATE('この日までが期限のものに絞る'),
       include_done: { type: 'boolean', description: '完了・取り消しも含める' },
+      done_since: DATE('この日以降に完了したものも含める(未完了はいつも含む)'),
+      requested_by: str('依頼した人(タスクを作った人)の名前。「自分」も可'),
       include_future: { type: 'boolean', description: '繰り返しのタスクの先の回も含める(既定では、その期間になるまで出さない)' },
     }),
   },
@@ -627,7 +630,10 @@ const handlers: Record<string, Handler> = {
   async list_tasks(ctx, a) {
     const where: string[] = [];
     const binds: unknown[] = [];
-    if (!a.include_done) where.push(`t.status = 'open'`);
+    if (!a.include_done && a.done_since) { where.push(`(t.status = 'open' OR (t.status = 'done' AND t.completed_at >= ?))`); binds.push(a.done_since); }
+    else if (!a.include_done) where.push(`t.status = 'open'`);
+    const requester = await resolveMember(ctx, a.requested_by);
+    if (requester) { where.push('t.created_by = ?'); binds.push(requester.id); }
     const assignee = await resolveMember(ctx, a.assignee);
     if (assignee) { where.push('t.assignee_id = ?'); binds.push(assignee.id); }
     const dept = resolveDept(a.department, false);
@@ -642,10 +648,11 @@ const handlers: Record<string, Handler> = {
       binds.push(todayJST());
     }
     const sql = `SELECT t.id, t.title, d.name AS department, ${col('t.assignee_id', 'assignee')}, t.due_date, t.status, t.progress, t.recurrence, t.notes, t.kind,
-        ${col('t.created_by', 'created_by')}, t.created_at, t.completed_at, (SELECT count(*) FROM task_comments c WHERE c.task_id = t.id) AS comments
+        ${col('t.created_by', 'created_by')}, ${col('coalesce(t.completed_by, t.assignee_id)', 'completed_by')}, t.created_at, t.completed_at,
+        (SELECT count(*) FROM task_comments c WHERE c.task_id = t.id) AS comments
       FROM tasks t JOIN departments d ON d.id = t.department_id
       ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-      ORDER BY t.due_date IS NULL, t.due_date, t.id LIMIT 100`;
+      ORDER BY t.due_date IS NULL, t.due_date, t.id LIMIT 200`;
     return (await ctx.env.DB.prepare(sql).bind(...binds).all()).results;
   },
 
@@ -659,7 +666,7 @@ const handlers: Record<string, Handler> = {
     // ほかの人に任されたら、その人に知らせる
     if (assignee && assignee.id !== ctx.me.id) {
       await notifySafe(ctx.env, [assignee.id], {
-        kind: 'task_assigned', title: `${ctx.me.name}さんからタスク`, body: `${a.title}${a.due_date ? `(期限 ${a.due_date})` : ''}`, url: '#/tasks', key: `task_assigned:${r!.id}`,
+        kind: 'task_assigned', title: `${ctx.me.name}さんからタスク`, body: `${a.title}${a.due_date ? `(期限 ${a.due_date})` : ''}`, url: taskUrl(r!.id), key: `task_assigned:${r!.id}`,
       });
     }
     return { ok: true, id: r!.id };
@@ -670,7 +677,7 @@ const handlers: Record<string, Handler> = {
     guardFinance(ctx, t.department_id);
     const row = await ctx.env.DB.prepare(
       `SELECT t.id, t.title, d.name AS department, ${col('t.assignee_id', 'assignee')}, t.due_date, t.status, t.progress, t.recurrence, t.notes, t.kind, t.source,
-         ${col('t.created_by', 'created_by')}, t.created_at, t.completed_at FROM tasks t JOIN departments d ON d.id = t.department_id WHERE t.id = ?`,
+         ${col('t.created_by', 'created_by')}, ${col('coalesce(t.completed_by, t.assignee_id)', 'completed_by')}, t.created_at, t.completed_at FROM tasks t JOIN departments d ON d.id = t.department_id WHERE t.id = ?`,
     ).bind(t.id).first();
     const comments = (await ctx.env.DB.prepare(
       `SELECT c.id, c.body, ${col('c.member_id', 'by')}, c.created_at FROM task_comments c WHERE c.task_id = ? ORDER BY c.created_at, c.id`,
@@ -687,7 +694,7 @@ const handlers: Record<string, Handler> = {
     // 担当者と作った人に知らせる(コメントした本人は除く。家計のタスクは親にだけ)
     const to = await activeIds(ctx.env, [t.assignee_id, t.created_by], ctx.me.id, t.department_id === 'finance');
     await notifySafe(ctx.env, to, {
-      kind: 'task_comment', title: `${ctx.me.name}さんがコメント: ${t.title}`, body, url: '#/tasks', key: `task_comment:${r!.id}`,
+      kind: 'task_comment', title: `${ctx.me.name}さんがコメント: ${t.title}`, body, url: taskUrl(t.id), key: `task_comment:${r!.id}`,
     });
     return { ok: true, id: r!.id };
   },
@@ -720,8 +727,10 @@ const handlers: Record<string, Handler> = {
     if (a.assignee !== undefined) f.assignee_id = (await resolveMember(ctx, a.assignee))?.id ?? null;
     if (a.recurrence !== undefined) f.recurrence = a.recurrence === 'none' ? null : a.recurrence;
     let next: number | undefined, nextDueDate: string | undefined;
+    if (f.status === 'open' && t.status !== 'open') f.completed_by = null;
     if (a.status === 'done' && t.status !== 'done') {
       f.completed_at = new Date().toISOString();
+      f.completed_by = ctx.me.id;
       const rec = (f.recurrence !== undefined ? f.recurrence : t.recurrence) as string | null;
       if (rec) {
         const base = (f.due_date as string) ?? t.due_date ?? todayJST();
@@ -734,6 +743,11 @@ const handlers: Record<string, Handler> = {
       }
     }
     await update(ctx.env, 'tasks', a.id, f);
+    // 依頼した人・担当の人に知らせる(完了・中止・着手・期限・担当の変更。動かした本人は除く)
+    try {
+      const after = await getRow(ctx.env, 'tasks', a.id) as unknown as TaskRow;
+      await notifyTaskChange(ctx.env, t as unknown as TaskRow, after, ctx.me);
+    } catch (e) { console.error('task notify failed', a.id, e); }
     return { ok: true, next_task_id: next, next_due: nextDueDate };
   },
 
