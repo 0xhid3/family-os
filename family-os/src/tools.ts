@@ -17,6 +17,7 @@ import { mentionToolSpecs, mentionHandlers } from './mention-tools';
 import { afterMention, mentionsIn } from './mentions';
 import { SECRETARY } from './insight-reply';
 import { nurseryToolSpecs, nurseryHandlers } from './nursery-import';
+import { memoryToolSpecs, memoryHandlers } from './memory-tools';
 import { minutesDraftToolSpecs, minutesDraftHandlers } from './minutes-audio';
 import { reminderToolSpecs, reminderHandlers } from './reminder-tools';
 import { prefToolSpecs, prefHandlers } from './prefs';
@@ -45,6 +46,9 @@ const MENU_SHAPE = `{ store?: { name, flyer(チラシの号・期間), url },
   days: [{ date: "YYYY-MM-DD", main: 主菜, sides?: [副菜・汁物], tip?: 作り方のこつ・辛味はあとがけ など, kid?: 子どもの取り分け, minutes?: 調理時間(分), sale?: [使う特売品], cost?: その日の材料費の目安(円) }],
   shopping?: [{ group: いつまでに買うか(例: 11/26(木)のうちに・特売外), items: [{ name, qty?: 量, price?: 特売の値段(例: 100gあたり79円・11/26限り), cost?: その量を買ったときの推定の金額(円。特売はチラシの値段から、特売外は近所のスーパーのふだんの値段で見積もる), note?: 冷凍する など, pal?: パルシステムでも可なら true }] }],
   total_cost?: 買い物リスト全体の推定の金額(円。家にある調味料は除く) }`;
+
+// 提案に付けるアルバムの写真(下の photoIds)
+const PHOTO_IDS = { type: 'array', items: { type: 'integer' }, description: 'カードに出すアルバムの写真の id(get_memories などの写真。6枚まで。1枚目がカードの画像)' };
 
 export const toolSpecs: ToolSpec[] = [
   {
@@ -292,6 +296,7 @@ export const toolSpecs: ToolSpec[] = [
       links: { type: 'array', items: { type: 'object', properties: { title: { type: 'string' }, url: { type: 'string' } } }, description: '出典 [{title, url}]' },
       kind: { type: 'string', enum: ['research', 'proposal', 'reminder', 'report'] },
       image_url: str('カードに出す画像の URL(https。なければ出典のページの代表の画像を自動で使う)'),
+      photo_ids: PHOTO_IDS,
       format: { type: 'string', enum: ['text', 'menu'], description: '見せ方。献立は menu にして data に形を入れる(省略で text)' },
       data: { type: 'object', description: `format が menu のときの中身: ${MENU_SHAPE}` },
       skip: { type: 'boolean' }, reason: str('skip の理由'),
@@ -338,6 +343,7 @@ export const toolSpecs: ToolSpec[] = [
       department: DEPT, title: str('題'), summary: str('2〜3文の要点'), body: str('くわしい中身'),
       links: { type: 'array', items: { type: 'object', properties: { title: { type: 'string' }, url: { type: 'string' } } } },
       kind: { type: 'string', enum: ['research', 'proposal', 'reminder', 'report'] }, audience: { type: 'string', enum: ['all', 'parents'] },
+      photo_ids: PHOTO_IDS,
       format: { type: 'string', enum: ['text', 'menu'], description: '見せ方。献立は menu にして data に形を入れる(省略で text)' },
       data: { type: 'object', description: `format が menu のときの中身: ${MENU_SHAPE}` },
     }, ['department', 'title', 'summary']),
@@ -390,6 +396,17 @@ function insightFormat(a: Record<string, any>): { format: string | null; data: s
   return { format: 'menu', data: text };
 }
 function safeJSON(s: string) { try { return JSON.parse(s); } catch { return null; } }
+
+// 提案に付けるアルバムの写真(get_memories の写真の id)。上がっている写真だけ、6枚まで。カードの画像は1枚目
+async function photoIds(env: Env, v: unknown): Promise<string | null> {
+  const want = (Array.isArray(v) ? v : []).map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  const ids = [...new Set(want)].slice(0, 6);
+  if (!ids.length) return null;
+  const ok = new Set((await env.DB.prepare(`SELECT id FROM photos WHERE status = 'ready' AND id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all<{ id: number }>()).results.map((r) => r.id));
+  const out = ids.filter((id) => ok.has(id));
+  if (out.length < ids.length) throw new ToolError(`アルバムに見つからない写真があります: ${ids.filter((id) => !ok.has(id)).join(', ')}`);
+  return JSON.stringify(out);
+}
 
 // ルーティンの実行の条件(曜日・日・時刻・文の条件)を、渡されたものだけ取り出す。null・空は「指定なし」
 function routineSchedule(a: Record<string, any>): Record<string, unknown> {
@@ -517,10 +534,11 @@ const handlers: Record<string, Handler> = {
       const title = String(a.title ?? '').trim().slice(0, 200), summary = String(a.summary ?? '').trim().slice(0, 1000);
       if (!title || !summary) throw new ToolError('title と summary を入れてください(伝えることがなければ skip を true に)');
       const fmt = insightFormat(a);
+      const photos = await photoIds(ctx.env, a.photo_ids);
       stmts.push(ctx.env.DB.prepare(
-        `INSERT INTO insights (department_id, routine_id, kind, title, summary, body, links, audience, image_url, image_checked, format, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+        `INSERT INTO insights (department_id, routine_id, kind, title, summary, body, links, audience, image_url, image_checked, format, data, photo_ids) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
       ).bind(r.department_id, r.id, a.kind ?? 'research', title, summary, a.body ? String(a.body).slice(0, 20000) : null, cleanLinks(a.links), r.audience,
-        /^https:\/\/\S+$/.test(String(a.image_url ?? '')) ? String(a.image_url) : null, /^https:\/\//.test(String(a.image_url ?? '')) ? 1 : 0, fmt.format, fmt.data));
+        /^https:\/\/\S+$/.test(String(a.image_url ?? '')) ? String(a.image_url) : null, /^https:\/\//.test(String(a.image_url ?? '')) ? 1 : 0, fmt.format, fmt.data, photos));
     }
     const res = await ctx.env.DB.batch(stmts);
     const newId = (res[1]?.results?.[0] as { id?: number } | undefined)?.id;
@@ -587,9 +605,10 @@ const handlers: Record<string, Handler> = {
   async post_insight(ctx, a) {
     requireParent(ctx, '提案の投稿');
     const r = await ctx.env.DB.prepare(
-      `INSERT INTO insights (department_id, kind, title, summary, body, links, audience, author, created_by, format, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+      `INSERT INTO insights (department_id, kind, title, summary, body, links, audience, author, created_by, format, data, photo_ids) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
     ).bind(resolveDept(a.department), a.kind ?? 'proposal', String(a.title).slice(0, 200), String(a.summary).slice(0, 1000),
-      a.body ? String(a.body).slice(0, 20000) : null, cleanLinks(a.links), a.audience ?? 'all', '家庭秘書', ctx.me.id, ...Object.values(insightFormat(a))).first<{ id: number }>();
+      a.body ? String(a.body).slice(0, 20000) : null, cleanLinks(a.links), a.audience ?? 'all', '家庭秘書', ctx.me.id, ...Object.values(insightFormat(a)),
+      await photoIds(ctx.env, a.photo_ids)).first<{ id: number }>();
     await notifyInsight(ctx.env, { id: r!.id, title: String(a.title), summary: String(a.summary), department_id: resolveDept(a.department)!, audience: a.audience ?? 'all' }, ctx.me.id);
     return { ok: true, id: r!.id };
   },
@@ -1224,6 +1243,8 @@ toolSpecs.push(...mentionToolSpecs);
 Object.assign(handlers, mentionHandlers);
 toolSpecs.push(...nurseryToolSpecs);
 Object.assign(handlers, nurseryHandlers);
+toolSpecs.push(...memoryToolSpecs);
+Object.assign(handlers, memoryHandlers);
 toolSpecs.push(...minutesDraftToolSpecs);
 Object.assign(handlers, minutesDraftHandlers);
 toolSpecs.push(...reminderToolSpecs);
