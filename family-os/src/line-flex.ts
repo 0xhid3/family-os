@@ -313,3 +313,147 @@ export function cardsText(cards: ReplyCard[]) {
     ...(c.url ? [c.url] : []),
   ].join('\n')).join('\n\n').slice(0, 4900);
 }
+
+// ── 比較(compare): 1枚に同じ項目を並べ、最後に「どれを選ぶか」をひとこと ──
+export type CompareCard = { title: string; tags?: string[]; columns: string[]; rows: { label: string; values: string[] }[]; verdict?: string; links?: { label: string; url: string }[] };
+export function cleanCompare(v: any): CompareCard | null {
+  if (!v || typeof v !== 'object') return null;
+  const columns = (Array.isArray(v.columns) ? v.columns : []).map((c: unknown) => clip(c, 16)).filter(Boolean).slice(0, 3);
+  if (columns.length < 2) return null;
+  const rows = (Array.isArray(v.rows) ? v.rows : []).slice(0, 8).map((r: any) => ({
+    label: clip(r?.label, 10), values: columns.map((_: string, i: number) => clip(Array.isArray(r?.values) ? r.values[i] : '', 40) || '—'),
+  })).filter((r: { label: string }) => r.label);
+  if (!rows.length) return null;
+  return {
+    title: clip(v.title, 60) || columns.join(' と '), columns, rows,
+    tags: (Array.isArray(v.tags) ? v.tags : []).map((t: unknown) => clip(t, 16)).filter(Boolean).slice(0, 3),
+    verdict: clip(v.verdict, 200) || undefined,
+    links: (Array.isArray(v.links) ? v.links : []).map((l: any) => ({ label: clip(l?.label, 20) || '詳しく見る', url: httpsUrl(l?.url) ?? '' })).filter((l: { url: string }) => l.url).slice(0, 3),
+  };
+}
+const footerLinks = (links: { label: string; url: string }[]) => links.length ? {
+  footer: box('vertical', links.map((l, i) => text(`${l.label} ›`, { size: 'sm', color: LINK, margin: i ? 'sm' : 'none', action: { type: 'uri', label: l.label.slice(0, 20), uri: l.url } })),
+    { paddingStart: '16px', paddingEnd: '16px', paddingTop: '10px', paddingBottom: '12px' }),
+  styles: { footer: { separator: true, separatorColor: BORDER } },
+} : {};
+function compareBubble(c: CompareCard) {
+  const cell = (t: string, o: Record<string, unknown> = {}) => text(t, { size: 'xs', color: BODY, flex: 3, ...o });
+  const body: unknown[] = [tags([tag('比較', { color: BRAND, bg: BRAND_BG }), ...(c.tags ?? []).map((t) => tag(t))], 'none'),
+    text(c.title, { size: 'lg', weight: 'bold', color: TEXT, margin: 'md', maxLines: 2 }),
+    box('horizontal', [text(' ', { size: 'xs', flex: 2 }), ...c.columns.map((h) => cell(h, { weight: 'bold', color: TEXT }))], { margin: 'lg', spacing: 'sm' })];
+  for (const r of c.rows) body.push(line(), box('horizontal', [text(r.label, { size: 'xs', color: TEXT2, flex: 2 }), ...r.values.map((v) => cell(v))], { margin: 'sm', spacing: 'sm' }));
+  if (c.verdict) body.push(box('vertical', [text(c.verdict, { size: 'sm', color: TEXT })], { backgroundColor: LAYER2, cornerRadius: '10px', paddingAll: '10px', margin: 'lg' }));
+  return { type: 'bubble', size: 'mega', body: box('vertical', body, { paddingAll: '16px', backgroundColor: LAYER }), ...footerLinks(c.links ?? []) };
+}
+
+// ── 結論とほかの候補(pick): いちばんのおすすめを大きく、ほかを小さく並べる ──
+export type PickCard = ReplyCard & { label?: string; summary?: string; others?: { title: string; sub?: string; image_url?: string; url?: string }[] };
+export function cleanPick(v: any): PickCard | null {
+  const [main] = cleanCards([v]);
+  if (!main) return null;
+  return {
+    ...main, label: clip(v.label, 16) || 'いちばんのおすすめ', summary: clip(v.summary, 200) || undefined,
+    others: (Array.isArray(v.others) ? v.others : []).slice(0, 3).map((o: any) => ({
+      title: clip(o?.title, 40), sub: clip(o?.sub, 40) || undefined, image_url: httpsUrl(o?.image_url) ?? undefined, url: httpsUrl(o?.url) ?? undefined,
+    })).filter((o: { title: string }) => o.title),
+  };
+}
+function pickBubble(p: PickCard) {
+  const body: unknown[] = [tags([tag(p.label!, { color: BRAND, bg: BRAND_BG }), ...(p.tags ?? []).map((t) => tag(t))], 'none')];
+  if (p.subtitle) body.push(text(p.subtitle, { size: 'xxs', color: TEXT2, weight: 'bold', margin: 'md' }));
+  body.push(text(p.title, { size: 'lg', weight: 'bold', color: TEXT, margin: p.subtitle ? 'xs' : 'md', maxLines: 3 }));
+  if (p.price) body.push(text(p.price, { size: 'md', weight: 'bold', color: TEXT, margin: 'sm' }));
+  if (p.summary) body.push(text(p.summary, { size: 'sm', color: BODY, margin: 'sm' }));
+  if (p.points?.length) body.push(box('vertical', p.points.map((x) => text(`・${x}`, { size: 'sm', color: BODY })), { margin: 'sm' }));
+  if (p.others?.length) {
+    body.push(label('ほかの候補', 'lg'));
+    p.others.forEach((o, i) => body.push(...(i ? [line()] : []), box('horizontal', [
+      ...(o.image_url ? [{ type: 'image', url: o.image_url, size: '44px', aspectMode: 'cover', aspectRatio: '1:1', flex: 0 }] : []),
+      box('vertical', [text(o.title, { size: 'sm', color: TEXT, maxLines: 2 }), ...(o.sub ? [text(o.sub, { size: 'xxs', color: TEXT2 })] : [])], { flex: 1, justifyContent: 'center' }),
+      ...(o.url ? [text('›', { size: 'md', color: LINK, flex: 0, gravity: 'center' })] : []),
+    ], { spacing: 'md', margin: 'sm', ...(o.url ? { action: { type: 'uri', label: o.title.slice(0, 20), uri: o.url } } : {}) })));
+  }
+  const action = p.url ? { type: 'uri', label: (p.url_label ?? '詳しく見る').slice(0, 20), uri: p.url } : null;
+  return {
+    type: 'bubble', size: 'mega',
+    ...(p.image_url ? { hero: { type: 'image', url: p.image_url, size: 'full', aspectRatio: '20:13', aspectMode: 'cover', ...(action ? { action } : {}) } } : {}),
+    body: box('vertical', body, { paddingAll: '16px', backgroundColor: LAYER }),
+    ...footerLinks(action ? [{ label: action.label, url: action.uri }] : []),
+  };
+}
+
+// ── 受け付けの確認(done): 家族OSに入れたもの(リマインド・タスク・予定)を見せる ──
+export type DoneCard = { label: string; title: string; items: { when?: string; text: string }[]; url?: string; url_label?: string };
+export function cleanDone(v: any, appUrl?: string): DoneCard | null {
+  if (!v || typeof v !== 'object') return null;
+  const items = (Array.isArray(v.items) ? v.items : []).slice(0, 8).map((x: any) => ({ when: clip(x?.when, 12) || undefined, text: clip(x?.text, 80) })).filter((x: { text: string }) => x.text);
+  const title = clip(v.title, 80);
+  if (!title && !items.length) return null;
+  // 家族OSの画面へのリンク(#/... で渡されたら、家族OSの URL を前に付ける)
+  const app = appUrl?.replace(/\/$/, '');
+  const url = typeof v.url === 'string' && v.url.startsWith('#/') && app ? `${app}/${v.url}` : httpsUrl(v.url) ?? (app ? `${app}/` : undefined);
+  return { label: clip(v.label, 16) || '家族OSに入れました', title: title || items[0].text, items, url, url_label: clip(v.url_label, 20) || '家族OSで開く' };
+}
+function doneBubble(d: DoneCard) {
+  const body: unknown[] = [tags([tag(d.label, { color: BRAND, bg: BRAND_BG })], 'none'), text(d.title, { size: 'md', weight: 'bold', color: TEXT, margin: 'md', maxLines: 3 })];
+  d.items.forEach((x) => body.push(line('md'), box('baseline', [
+    ...(x.when ? [text(x.when, { size: 'sm', weight: 'bold', color: TEXT, flex: 0, wrap: false })] : []),
+    text(x.text, { size: 'sm', color: BODY, flex: 1, margin: x.when ? 'md' : 'none' }),
+  ], { margin: 'sm' })));
+  return { type: 'bubble', size: 'kilo', body: box('vertical', body, { paddingAll: '16px', backgroundColor: LAYER }), ...footerLinks(d.url ? [{ label: d.url_label!, url: d.url }] : []) };
+}
+
+// ── 家庭秘書が自分で組んだ Flex(flex): 形は自由。危ないものだけ外す ──
+// アクションは uri(https・tel・mailto)・message・clipboard だけ通し、postback などは外す。画像・動画の URL は https だけ。
+// 大きさは LINE の上限(1通 50KB)まで。形が正しいかは送るときに LINE が確かめる(断られたら文で送り直す)
+const SAFE_URI = /^(https:\/\/|tel:|mailto:)[^\s]*$/;
+function sanitizeFlex(node: unknown, depth = 0): unknown {
+  if (depth > 30) return undefined;
+  if (Array.isArray(node)) return node.map((n) => sanitizeFlex(n, depth + 1)).filter((n) => n !== undefined);
+  if (!node || typeof node !== 'object') return node;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+    if (k === 'action' || k === 'defaultAction') {
+      const a = v as Record<string, unknown> | null;
+      const ok = a && ((a.type === 'uri' && typeof a.uri === 'string' && SAFE_URI.test(a.uri))
+        || (a.type === 'message' && typeof a.text === 'string' && a.text.length <= 300)
+        || (a.type === 'clipboard' && typeof a.clipboardText === 'string'));
+      if (ok) out[k] = a;
+      continue;
+    }
+    if ((k === 'url' || k === 'previewUrl') && (typeof v !== 'string' || !/^https:\/\//.test(v))) return undefined;   // 画像・動画は https でなければ、その部品ごと外す
+    out[k] = sanitizeFlex(v, depth + 1);
+  }
+  if (out.type === 'button' && !out.action) return undefined;   // ボタンはアクションがないと送れないので、外したらボタンごと外す
+  return out;
+}
+export function cleanFlex(v: unknown): unknown | null {
+  const contents = typeof v === 'string' ? (() => { try { return JSON.parse(v); } catch { return null; } })() : v;
+  const c = contents as { type?: string; contents?: unknown } | null;
+  if (!c || (c.type !== 'bubble' && c.type !== 'carousel')) return null;
+  const safe = sanitizeFlex(c);
+  if (!safe || new TextEncoder().encode(JSON.stringify(safe)).length > 48000) return null;
+  return safe;
+}
+
+// 返事のカードを Flex のメッセージにする(どれか1つずつ。あるものを順に)
+export function replyFlexMessages(r: { cards: ReplyCard[]; compare: CompareCard | null; pick: PickCard | null; done: DoneCard | null; flex: unknown | null }, alt: string) {
+  const m: unknown[] = [];
+  const msg = (contents: unknown, a: string) => ({ type: 'flex', altText: (alt || a).slice(0, 400), contents });
+  if (r.done) m.push(msg(doneBubble(r.done), `${r.done.label}: ${r.done.title}`));
+  if (r.pick) m.push(msg(pickBubble(r.pick), `おすすめ: ${r.pick.title}`));
+  if (r.compare) m.push(msg(compareBubble(r.compare), r.compare.title));
+  if (r.cards.length) m.push(cardsFlex(r.cards, alt));
+  if (r.flex) m.push(msg(r.flex, 'カード'));
+  return m.slice(0, 4);
+}
+export function replyPlainText(r: { cards: ReplyCard[]; compare: CompareCard | null; pick: PickCard | null; done: DoneCard | null }) {
+  const parts: string[] = [];
+  if (r.done) parts.push([`【${r.done.label}】${r.done.title}`, ...r.done.items.map((x) => `・${x.when ? `${x.when} ` : ''}${x.text}`)].join('\n'));
+  if (r.pick) parts.push([`【${r.pick.label}】${r.pick.title}${r.pick.price ? `(${r.pick.price})` : ''}`, ...(r.pick.summary ? [r.pick.summary] : []), ...(r.pick.url ? [r.pick.url] : []),
+    ...(r.pick.others ?? []).map((o) => `・ほか: ${o.title}${o.sub ? `(${o.sub})` : ''}${o.url ? ` ${o.url}` : ''}`)].join('\n'));
+  if (r.compare) parts.push([`【比較】${r.compare.title}`, ...r.compare.rows.map((x) => `・${x.label}: ${r.compare!.columns.map((c, i) => `${c} ${x.values[i]}`).join(' / ')}`),
+    ...(r.compare.verdict ? [r.compare.verdict] : [])].join('\n'));
+  if (r.cards.length) parts.push(cardsText(r.cards));
+  return parts.join('\n\n');
+}
