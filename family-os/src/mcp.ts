@@ -35,7 +35,7 @@ const DELEGATE_INSTRUCTIONS = `
 - このトークンは代理用です。どの道具にも acting_as に「いま話している家族の名前」を必ず入れてください。権限はその人のものになります。話している人がわからないときは、記録せずに聞き返してください。
 - LINE の発言から道具を呼ぶときは、line_user_id に発言者の LINE の userId(webhook の source.userId)を入れてください。家族OSからの依頼(ルーティン・提案へのコメント・コメントでの「@家庭秘書」・議事録など)で呼ぶときは、依頼に付いてきた run_token を入れてください。家族OSは名前ではなく、これで本人を確かめます。
 - コメント・メモ(add_task_comment・add_insight_comment・add_mail_note・reply_in_thread)に、自分で調べたこと・答え・まとめを書くときは as_secretary: true にしてください(LINE で頼まれたときも)。「家庭秘書」の名前で残ります。家族が言ったことをそのまま残すときは付けません。
-- LINE の写真・動画・ファイルを見るときは get_line_media(message_id に webhook の message.id か quotedMessageId)、LINE に返すときは send_line(reply_token に webhook の replyToken)を使ってください。LINE のチャネルアクセストークンは家族OSが持っています。自分で持ったり、家族に入れてもらったりしないでください。
+- LINE の写真・動画・ファイルを見るときは get_line_media(message_id に webhook の message.id か quotedMessageId)、LINE に返すときは send_line(reply_token に webhook の replyToken)を使ってください。おすすめ・比較・候補を挙げる返事は、send_line の cards で横にすべらせるカード(画像・値段・要点・リンク)にしてください。LINE のチャネルアクセストークンは家族OSが持っています。自分で持ったり、家族に入れてもらったりしないでください。
 - 代理のトークンでは、管理者だけの操作(ルーティンやメールのルールの追加・変更など)と、消す操作はできません。頼まれたら「画面で、本人がログインしてやってね」と返してください。`;
 
 const ACTING_AS = { type: 'string', description: 'いま話している家族の名前(代理のトークンでは必須)' };

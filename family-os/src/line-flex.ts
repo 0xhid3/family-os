@@ -247,3 +247,69 @@ export function briefText(b: Brief) {
   for (const p of b.people) lines.push('', `【${p.name}の予定】`, ...(p.events.length ? p.events.map(ev) : ['・なし']));
   return lines.join('\n').slice(0, 4900);
 }
+
+// ───────── 家庭秘書の返事のカード(send_line の cards) ─────────
+// おすすめ・比べる・調べた結果を、横にすべらせるカードで返す。家庭秘書は中身(題・画像・値段・札・要点・リンク)だけを渡し、
+// 見た目はここで決める(朝のまとめと同じテイスト)。カードは10枚まで
+export type ReplyCard = {
+  title: string; subtitle?: string; image_url?: string; price?: string; tags?: string[];
+  points?: string[]; note?: string; url?: string; url_label?: string;
+};
+const httpsUrl = (u: unknown) => (typeof u === 'string' && /^https:\/\/[^\s]+$/.test(u) && u.length <= 1000 ? u : null);
+const clip = (s: unknown, n: number) => String(s ?? '').trim().slice(0, n);
+
+export function cleanCards(v: unknown): ReplyCard[] {
+  if (!Array.isArray(v)) return [];
+  return v.slice(0, 10).map((c: any) => ({
+    title: clip(c?.title, 80),
+    subtitle: clip(c?.subtitle, 60) || undefined,
+    image_url: httpsUrl(c?.image_url) ?? undefined,
+    price: clip(c?.price, 40) || undefined,
+    tags: (Array.isArray(c?.tags) ? c.tags : []).map((t: unknown) => clip(t, 16)).filter(Boolean).slice(0, 3),
+    points: (Array.isArray(c?.points) ? c.points : []).map((t: unknown) => clip(t, 80)).filter(Boolean).slice(0, 5),
+    note: clip(c?.note, 200) || undefined,
+    url: httpsUrl(c?.url) ?? undefined,
+    url_label: clip(c?.url_label, 20) || undefined,
+  })).filter((c) => c.title);
+}
+
+function replyCardBubble(c: ReplyCard, i: number, total: number) {
+  const body: unknown[] = [];
+  const head = [...(total > 1 ? [tag(`${i + 1}/${total}`)] : []), ...(c.tags ?? []).map((t, k) => (k === 0 ? tag(t, { color: BRAND, bg: BRAND_BG }) : tag(t)))];
+  if (head.length) body.push(tags(head, 'none'));
+  if (c.subtitle) body.push(text(c.subtitle, { size: 'xxs', color: TEXT2, weight: 'bold', margin: head.length ? 'md' : 'none' }));
+  body.push(text(c.title, { size: 'lg', weight: 'bold', color: TEXT, margin: c.subtitle ? 'xs' : head.length ? 'md' : 'none', maxLines: 3 }));
+  if (c.price) body.push(text(c.price, { size: 'md', weight: 'bold', color: TEXT, margin: 'sm' }));
+  if (c.points?.length) {
+    body.push(box('vertical', c.points.map((p, k) => box('baseline', [
+      text('・', { size: 'sm', color: TEXT2, flex: 0 }), text(p, { size: 'sm', color: BODY, flex: 1 }),
+    ], { margin: k ? 'xs' : 'none' })), { margin: 'md' }));
+  }
+  if (c.note) body.push(text(c.note, { size: 'xs', color: TEXT2, margin: 'md' }));
+  const action = c.url ? { type: 'uri', label: (c.url_label ?? '詳しく見る').slice(0, 20), uri: c.url } : null;
+  return {
+    type: 'bubble', size: 'kilo',
+    ...(c.image_url ? { hero: { type: 'image', url: c.image_url, size: 'full', aspectRatio: '20:13', aspectMode: 'cover', ...(action ? { action } : {}) } } : {}),
+    body: box('vertical', body, { paddingAll: '16px', backgroundColor: LAYER }),
+    ...(action ? {
+      footer: box('vertical', [text(`${action.label} ›`, { size: 'sm', color: LINK, action })], { paddingStart: '16px', paddingEnd: '16px', paddingTop: '10px', paddingBottom: '12px' }),
+      styles: { footer: { separator: true, separatorColor: BORDER } },
+    } : {}),
+  };
+}
+
+export function cardsFlex(cards: ReplyCard[], alt: string) {
+  const bubbles = cards.map((c, i) => replyCardBubble(c, i, cards.length));
+  const contents = bubbles.length === 1 ? bubbles[0] : { type: 'carousel', contents: bubbles };
+  return { type: 'flex', altText: (alt || cards.map((c) => c.title).join('・')).slice(0, 400), contents };
+}
+
+// Flex を受け付けてもらえなかったときの文字だけの版
+export function cardsText(cards: ReplyCard[]) {
+  return cards.map((c, i) => [
+    `${cards.length > 1 ? `${i + 1}. ` : ''}${c.subtitle ? `${c.subtitle} ` : ''}${c.title}${c.price ? `(${c.price})` : ''}`,
+    ...(c.points ?? []).map((p) => `・${p}`),
+    ...(c.note ? [c.note] : []),
+    ...(c.url ? [c.url] : []),
+  ].join('\n')).join('\n\n').slice(0, 4900);
+}

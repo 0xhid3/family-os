@@ -26,6 +26,13 @@ export function reply(env: Env, replyToken: string, text: string) {
   return call(env, '/v2/bot/message/reply', { replyToken, messages: textMessages(text) });
 }
 
+// 返信でメッセージ(Flex Message など)をそのまま送る。1回で5件まで
+export function replyMessages(env: Env, replyToken: string, messages: unknown[]) {
+  return call(env, '/v2/bot/message/reply', { replyToken, messages: messages.slice(0, 5) });
+}
+
+export const textMessage = (text: string) => textMessages(text)[0];
+
 // プッシュ(こちらから送る。プランの月の通数に数えられる)
 export function push(env: Env, to: string, text: string) {
   return call(env, '/v2/bot/message/push', { to, messages: textMessages(text) });
