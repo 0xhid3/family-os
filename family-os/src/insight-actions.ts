@@ -64,13 +64,20 @@ export const insightActionHandlers: Record<string, Handler> = {
     const row = await ctx.env.DB.prepare(
       `SELECT i.id, d.name AS department, i.department_id AS dept_key, i.kind, i.title, i.summary, i.body, i.links, i.author, i.status, i.audience,
          (SELECT title FROM routines WHERE id = i.routine_id) AS routine, i.created_at, i.saved_at, ${col('i.saved_by', 'saved_by')},
-         i.task_id, (SELECT status FROM tasks WHERE id = i.task_id) AS task_status, i.meeting_item_id, i.format, i.data
+         i.task_id, (SELECT status FROM tasks WHERE id = i.task_id) AS task_status, i.meeting_item_id, i.format, i.data, i.photo_ids
        FROM insights i JOIN departments d ON d.id = i.department_id WHERE i.id = ?`,
     ).bind(r.id).first<any>();
     const comments = (await ctx.env.DB.prepare(
       `SELECT c.id, c.body, COALESCE(c.author, (SELECT name FROM members WHERE id = c.member_id)) AS by, c.created_at FROM insight_comments c WHERE c.insight_id = ? ORDER BY c.created_at, c.id`,
     ).bind(r.id).all()).results;
-    return { ...row, links: row.links ? JSON.parse(row.links) : [], data: row.data ? JSON.parse(row.data) : null, comments, can_dismiss: isParent(ctx) };
+    // 付けたアルバムの写真(消えたものは出さない)
+    const ids: number[] = row.photo_ids ? JSON.parse(row.photo_ids) : [];
+    const photos = ids.length ? (await ctx.env.DB.prepare(
+      `SELECT p.id, p.album_id, a.title AS album_title, p.kind, p.taken_at, p.thumb_key IS NOT NULL AS has_thumb FROM photos p JOIN albums a ON a.id = p.album_id
+       WHERE p.status = 'ready' AND p.id IN (${ids.map(() => '?').join(',')})`,
+    ).bind(...ids).all<{ id: number }>()).results.sort((x, y) => ids.indexOf(x.id) - ids.indexOf(y.id)) : [];
+    const { photo_ids: _p, ...rest } = row;
+    return { ...rest, links: row.links ? JSON.parse(row.links) : [], data: row.data ? JSON.parse(row.data) : null, photos, comments, can_dismiss: isParent(ctx) };
   },
 
   async add_insight_comment(ctx, a) {

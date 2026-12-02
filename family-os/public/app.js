@@ -591,6 +591,11 @@ const CADENCE_LABEL = { daily: '毎日', weekly: '毎週', biweekly: '2週ごと
 
 // 提案の画像(出典のページの代表の画像。なければ消える)
 const insightImg = (id, cls = 'fos-icard__img') => `<div class="${cls}"><img src="/api/insights/${id}/image" alt="" loading="lazy" data-gone="parent"></div>`;
+// アルバムの写真を小さく並べる(押すとその写真を開く)。ホームの「1年前の今日」と、写真を付けた提案(思い出)で使う
+const memoryTiles = (photos) => `<div class="fos-memories__grid">${photos.slice(0, 6).map((p) => `<a class="fos-tile" href="#/albums/${p.album_id}/${p.id}" aria-label="${esc(p.album_title)}の${p.kind === 'video' ? '動画' : '写真'}">
+        ${p.has_thumb ? `<img src="${photoSrc(p.id, true)}" alt="" loading="lazy">` : `<span class="fos-tile__ph">${svg(p.kind === 'video' ? PLAY : 'M4 6.5h16v11H4zM4 15l4.5-4 3.5 3 3-2.5L20 15')}</span>`}
+        ${p.kind === 'video' ? `<span class="fos-tile__video">${svg(PLAY)}</span>` : ''}
+      </a>`).join('')}</div>`;
 const insightMini = (iid) => `<a class="fos-imini" href="#/insights/${iid}">${insightImg(iid, 'fos-imini__img')}<span>提案から</span></a>`;
 // 次に話すこと(議題)の一覧。提案から入れたものには、提案の小さなカードを付ける
 const fromInsightId = (src) => Number(String(src ?? '').match(/^insight:(\d+)$/)?.[1]) || null;
@@ -684,12 +689,13 @@ async function viewInsight(main, id) {
   main.innerHTML = `
     <article class="fos-insightpage">
       <p class="fos-eyebrow"><a href="#/dept/${x.dept_key}">${esc(x.department)}</a> › 提案</p>
-      ${insightImg(x.id, 'fos-insightpage__img')}
+      ${x.photos?.length ? '' : insightImg(x.id, 'fos-insightpage__img')}
       <div class="fos-insight__meta"><span class="fos-badge">${KIND_LABEL[x.kind] ?? '提案'}</span>${x.routine ? `<span>${esc(x.routine)}</span>` : ''}<span>${md(x.created_at.slice(0, 10))}</span>${x.saved_at ? `<span>${esc(x.saved_by ?? '')}が残した</span>` : ''}</div>
       <h1 class="fos-h1 fos-insightpage__title">${esc(x.title)}</h1>
       ${x.status === 'archived' ? `<div class="fos-notice">「いらない」にした提案です。${x.can_dismiss ? '<button class="fos-linkbtn" data-ia="restore" data-ia-id="' + x.id + '">戻す</button>' : ''}</div>` : ''}
       <p class="fos-insightpage__lead">${esc(x.summary)}</p>
       <div class="fos-insightpage__actions">${src ? `<a class="fos-btn fos-btn--primary" href="${esc(src.url)}" target="_blank" rel="noopener noreferrer">${x.format === 'menu' ? 'チラシを開く' : '元の記事を開く'}${svg('M14 5h5v5M19 5l-8 8M17 14v5H5V7h5')}</a>` : ''}${iaBar(x.id, iaState(x))}</div>
+      ${x.photos?.length ? memoryTiles(x.photos) : ''}
       ${x.format === 'menu' && x.data ? menuView(x) : x.body ? `<div class="fos-md fos-insightpage__body">${mdLite(x.body)}</div>` : ''}
       ${links.length ? `<h2 class="fos-h3">出典</h2><ul class="fos-insight__links">${links.map((l) => `<li><a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.title || l.url)}</a> <span class="fos-muted">${esc(siteOf([l]))}</span></li>`).join('')}</ul>` : ''}
       <section class="fos-insightpage__comments" id="i-comments"></section>
@@ -1226,9 +1232,7 @@ async function viewHome(main) {
     if (!box || !m.photos?.length) return;
     const years = [...new Set(m.photos.map((p) => p.years_ago))];
     box.innerHTML = `<h2 class="fos-h3">${years.length === 1 ? `${years[0]}年前の今日` : '前の年の今日'}</h2>
-      <div class="fos-memories__grid">${m.photos.slice(0, 6).map((p) => `<a class="fos-tile" href="#/albums/${p.album_id}/${p.id}" aria-label="${esc(p.album_title)}の写真">
-        ${p.has_thumb ? `<img src="${photoSrc(p.id, true)}" alt="" loading="lazy">` : `<span class="fos-tile__ph">${svg(p.kind === 'video' ? PLAY : 'M4 6.5h16v11H4zM4 15l4.5-4 3.5 3 3-2.5L20 15')}</span>`}
-      </a>`).join('')}</div>
+      ${memoryTiles(m.photos)}
       <p class="fos-muted">${esc([...new Set(m.photos.map((p) => `${p.taken_at.slice(0, 4)}年「${p.album_title}」`))].slice(0, 3).join('・'))}${kidsAgesOn(m.photos[0].taken_at.slice(0, 10)) ? ` · ${esc(kidsAgesOn(m.photos[0].taken_at.slice(0, 10)))}` : ''}</p>`;
     box.hidden = false;
   }).catch(() => {});
