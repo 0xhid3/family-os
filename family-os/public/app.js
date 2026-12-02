@@ -6027,7 +6027,7 @@ function openViewer(album, startId, reload) {
         <div class="fos-viewer__track">
           <div class="fos-viewer__slide" aria-hidden="true">${peek(list[i - 1])}</div>
           <div class="fos-viewer__slide">${p.kind === 'video'
-            ? `<video src="${photoSrc(p.id)}" controls playsinline preload="metadata" ${p.has_thumb ? `poster="${photoSrc(p.id, true)}"` : ''}></video>`
+            ? `<video src="${photoSrc(p.id)}" controls playsinline preload="auto" ${p.has_thumb ? `poster="${photoSrc(p.id, true)}"` : ''}></video>`
             : `<img src="${photoSrc(p.id)}" alt="${esc(p.caption || '')}" draggable="false">`}</div>
           <div class="fos-viewer__slide" aria-hidden="true">${peek(list[i + 1])}</div>
         </div>
@@ -6041,6 +6041,9 @@ function openViewer(album, startId, reload) {
         </div>
       </div>
       <div class="fos-viewer__comments" hidden></div>`;
+    // 動画は開いたら(すべらせて来たときも)すぐ再生する。音つきで流せないブラウザでは、音を消して流す(コントロールで音を出せる)
+    const v = el.querySelector('.fos-viewer__slide:not([aria-hidden]) video');
+    v?.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
   };
   el.addEventListener('click', async (e) => {
     if (dragged) return;   // すべらせたあとのクリックでは閉じない
