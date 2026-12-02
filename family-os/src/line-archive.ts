@@ -313,12 +313,13 @@ export const lineArchiveToolSpecs: ToolSpec[] = [
       + '・pick … いちばんのおすすめを大きく、ほかの候補(others)を小さく並べる(「これにしたら?」と言いたいとき)\n'
       + '・done … 頼まれたこと(リマインド・タスク・予定)を家族OSに入れたあとの確認。items に「いつ・何を」。url に家族OSの画面(#/tasks など)\n'
       + '・flex … 上の型に合わないときだけ、Flex Message の contents(bubble か carousel)を自分で組んで渡す。白い地(#FFFFFF)・文字 #1D1D1F と #6E6E73・リンクと札は青(#0071E3、札の地 #E8F1FD)にそろえる。アクションは https の uri・message だけ。\n'
-      + 'カードには、できるだけ画像を付ける: 候補ごとに image_url(商品やお店のページにある画像。JPEG か PNG)を入れる。分からなければ url(商品やお店のページ)だけでよく、家族OSがそのページの代表の画像を探して付ける。画像とリンクは https。ただのあいづち・短い返事は text だけでよい。カードを LINE に断られたら、中身を文にして送り直す。dry_run で、送らずに形だけを確かめられる。',
+      + 'カードには、できるだけ写真を付ける。写真は、その候補そのものを見せるものを自分で選ぶ: 商品なら商品の写真(通販やメーカーの商品ページの画像)、本なら表紙、お店なら外観や料理、おでかけ先なら場所の写真。サイトのロゴ・バナー・イメージ画像は使わない。候補ごとに image_url(比較は images に columns と同じ順)へ JPEG か PNG の URL を入れる。'
+      + '見つからなければ、その候補のページ(トップページではなく商品やお店のページ)を url(比較は urls)に入れれば、家族OSがそのページの画像を付ける。画像とリンクは https。ただのあいづち・短い返事は text だけでよい。カードを LINE に断られたら、中身を文にして送り直す。dry_run で、送らずに形だけを確かめられる。',
     parameters: S({
       text: str('送る文(5000文字まで)。cards があるときは、カードの前に出すひとこと'),
       cards: { type: 'array', description: 'カード(10枚まで)。おすすめ・比較・候補を返すとき', items: { type: 'object', properties: {
         title: { type: 'string', description: '題(商品名など)' }, subtitle: { type: 'string', description: 'ブランド・お店・国など' },
-        image_url: { type: 'string', description: '画像の URL(https)' }, price: { type: 'string', description: '値段(例: ¥3,300)' },
+        image_url: { type: 'string', description: 'その候補そのものの写真(商品の写真・表紙・お店や場所の写真。https の JPEG か PNG。ロゴやバナーは使わない)' }, price: { type: 'string', description: '値段(例: ¥3,300)' },
         tags: { type: 'array', items: { type: 'string' }, description: '札(3つまで。1つ目は青く目立つ)' },
         points: { type: 'array', items: { type: 'string' }, description: '要点(5つまで)' }, note: { type: 'string', description: '補足' },
         url: { type: 'string', description: 'お店・出典のページ(https)' }, url_label: { type: 'string', description: 'リンクの文字(既定: 詳しく見る)' },
@@ -327,6 +328,8 @@ export const lineArchiveToolSpecs: ToolSpec[] = [
         title: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } },
         columns: { type: 'array', items: { type: 'string' }, description: '比べるもの(2〜3個)' },
         rows: { type: 'array', items: { type: 'object', properties: { label: { type: 'string', description: '項目(国・特ちょう・値段 など)' }, values: { type: 'array', items: { type: 'string' }, description: 'columns と同じ順の値' } } } },
+        images: { type: 'array', items: { type: 'string' }, description: '比べるものそれぞれの写真(https の JPEG か PNG。columns と同じ順)。商品を比べるなら商品の写真' },
+        urls: { type: 'array', items: { type: 'string' }, description: '比べるものそれぞれのページ(https。columns と同じ順)。写真がなければ家族OSがここから付ける' },
         verdict: { type: 'string', description: 'どれを選ぶとよいか(ひとこと)' },
         links: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' }, url: { type: 'string' } } }, description: 'お店・出典(3つまで)' },
       } },
@@ -348,24 +351,26 @@ export const lineArchiveToolSpecs: ToolSpec[] = [
   },
 ];
 
-// カードの画像: 画像のない候補にリンク(url)があれば、そのページの代表の画像(og:image)を探して付ける。
+// カードの画像: 画像のない候補に、その候補のページ(商品・お店・本のページ)があれば、そのページの画像(og:image)を付ける。
+// サイトのトップページはロゴやバナーになりやすいので見ない。ロゴらしい画像も付けない。
 // LINE のカードに出せるのは JPEG と PNG だけなので、それ以外は付けない。返信の期限があるので、全部で6秒まで
 type WithImage = { image_url?: string; url?: string };
-async function fillImages(r: { cards: WithImage[]; pick: (WithImage & { others?: WithImage[] }) | null }): Promise<{ images_added?: number; hint?: string }> {
-  const items: WithImage[] = [...r.cards, ...(r.pick ? [r.pick, ...(r.pick.others ?? [])] : [])];
-  const want = items.filter((x) => !x.image_url && x.url).slice(0, 10);
+const isItemPage = (u: string) => { try { return new URL(u).pathname.replace(/\/+$/, '') !== ''; } catch { return false; } };
+async function fillImages(r: { cards: WithImage[]; pick: (WithImage & { others?: WithImage[] }) | null; compare: { items: WithImage[] } | null }): Promise<{ images_added?: number; hint?: string }> {
+  const items: WithImage[] = [...r.cards, ...(r.pick ? [r.pick, ...(r.pick.others ?? [])] : []), ...(r.compare?.items ?? [])];
+  const want = items.filter((x) => !x.image_url && x.url && isItemPage(x.url)).slice(0, 10);
   let added = 0;
   if (want.length) {
     const look = Promise.all(want.map(async (x) => {
       const img = await findOgImage(x.url!);
-      if (img && await isLineImage(img)) { x.image_url = img; added++; }
+      if (img && !/logo|favicon|default|placeholder|no[-_]?image/i.test(img) && await isLineImage(img)) { x.image_url = img; added++; }
     }));
     await Promise.race([look, new Promise((res) => setTimeout(res, 6000))]);
   }
   const bare = items.filter((x) => !x.image_url).length;
   return {
     ...(added ? { images_added: added } : {}),
-    ...(bare ? { hint: `画像のない候補が${bare}件あります。次からは、候補ごとに image_url(商品やお店のページにある画像。JPEG か PNG)か、url(そのページ。家族OSが代表の画像を探して付ける)を入れてください。` } : {}),
+    ...(bare ? { hint: `画像のない候補が${bare}件あります。次からは、候補ごとに、その候補そのものの写真(商品の写真・本の表紙・お店や場所の写真。JPEG か PNG)を探して image_url(比較なら images)に入れてください。見つからなければ、その候補のページ(トップページではなく商品やお店のページ)を url(比較なら urls)に入れれば、家族OSがそのページの画像を付けます。` } : {}),
   };
 }
 async function isLineImage(url: string): Promise<boolean> {
