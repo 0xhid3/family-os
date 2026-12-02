@@ -27,6 +27,7 @@ import { notifySafe } from './notify';
 import { familyGroupId } from './reminders';
 import { requireParent, ToolError, S, str, int, type Handler } from './toolkit';
 import * as line from './line';
+import { cardsFlex, cardsText, cleanCards } from './line-flex';
 
 const MAX_MEDIA = 500 * 1024 * 1024;   // これより大きいものは本体を残さない(記録だけ)
 const MAX_TRIES = 20;                  // 取り出せない写真・動画をやり直す回数(10分ごと)
@@ -304,8 +305,20 @@ export const lineArchiveToolSpecs: ToolSpec[] = [
   },
   {
     name: 'send_line',
-    description: '家庭秘書として LINE に文を送る(親だけ)。LINE のトークンは使わずに、家族OSから送る。reply_token(webhook の replyToken)があれば、その発言のトークに返信で送る(通数に数えない)。reply_token がない・期限が切れたときはプッシュで送る(月の通数に数える): 1対1のトークの発言なら to_user にその人の userId を入れるとその人へ、入れなければ家族の LINE グループへ。',
-    parameters: S({ text: str('送る文(5000文字まで)'), reply_token: str('その発言の webhook の replyToken'), to_user: str('1対1のトークで話している人の userId(webhook の source.userId)。グループの発言なら入れない') }, ['text']),
+    description: '家庭秘書として LINE に送る(親だけ)。LINE のトークンは使わずに、家族OSから送る。reply_token(webhook の replyToken)があれば、その発言のトークに返信で送る(通数に数えない)。reply_token がない・期限が切れたときはプッシュで送る(月の通数に数える): 1対1のトークの発言なら to_user にその人の userId を入れるとその人へ、入れなければ家族の LINE グループへ。'
+      + 'おすすめ・比べる・候補を挙げる・調べた結果など、選ぶものがある返事は cards で横にすべらせるカードにする(text はその前に出す短いひとこと。結論を1〜2文)。カード1枚が1つの候補: title(商品名など)・subtitle(ブランド・お店)・image_url(商品の画像。https。お店のページの画像)・price・tags(「おすすめ」「保温」など3つまで)・points(要点。5つまで、短く)・note・url(お店や出典のページ)。カードは10枚まで。ただのあいづち・確認・リマインドの受け付けは text だけでよい。',
+    parameters: S({
+      text: str('送る文(5000文字まで)。cards があるときは、カードの前に出すひとこと'),
+      cards: { type: 'array', description: 'カード(10枚まで)。おすすめ・比較・候補を返すとき', items: { type: 'object', properties: {
+        title: { type: 'string', description: '題(商品名など)' }, subtitle: { type: 'string', description: 'ブランド・お店・国など' },
+        image_url: { type: 'string', description: '画像の URL(https)' }, price: { type: 'string', description: '値段(例: ¥3,300)' },
+        tags: { type: 'array', items: { type: 'string' }, description: '札(3つまで。1つ目は青く目立つ)' },
+        points: { type: 'array', items: { type: 'string' }, description: '要点(5つまで)' }, note: { type: 'string', description: '補足' },
+        url: { type: 'string', description: 'お店・出典のページ(https)' }, url_label: { type: 'string', description: 'リンクの文字(既定: 詳しく見る)' },
+      }, required: ['title'] } },
+      dry_run: { type: 'boolean', description: 'true なら送らずに、LINE に受け付けてもらえる形かだけを確かめる' },
+      reply_token: str('その発言の webhook の replyToken'), to_user: str('1対1のトークで話している人の userId(webhook の source.userId)。グループの発言なら入れない'),
+    }),
   },
 ];
 
@@ -374,13 +387,22 @@ export const lineArchiveHandlers: Record<string, Handler> = {
   async send_line(ctx, a) {
     requireParent(ctx, 'LINE に送ること');
     const text = String(a.text ?? '').trim();
-    if (!text) throw new ToolError('text(送る文)を入れてください');
+    const cards = cleanCards(a.cards);
+    if (!text && !cards.length) throw new ToolError('text(送る文)か cards(カード)を入れてください');
+    // 送るもの: 文(あれば)→ カード。カードを受け付けてもらえなかったら、カードの中身を文にして送り直す
+    const rich = [...(text ? [line.textMessage(text)] : []), ...(cards.length ? [cardsFlex(cards, text.split('\n')[0])] : [])];
+    const plain = [line.textMessage([text, cardsText(cards)].filter(Boolean).join('\n\n'))];
+    const tries = cards.length ? [rich, plain] : [rich];
+    // 送らずに、LINE に受け付けてもらえる形かだけを確かめる(通数に数えない)
+    if (a.dry_run) {
+      try { await line.validatePush(ctx.env, rich); return { ok: true, dry_run: true, valid: true, messages: rich.length }; }
+      catch (e) { return { ok: true, dry_run: true, valid: false, error: String(e).slice(0, 500) }; }
+    }
+    const out = (sent: string, i: number, to?: string) => ({ ok: true, sent, ...(to ? { to } : {}), ...(cards.length ? { cards: i === 0 ? cards.length : 0, ...(i ? { note: 'カードを LINE に受け付けてもらえなかったので、文で送りました(画像やリンクの URL を確かめてください)' } : {}) } : {}) });
     if (a.reply_token) {
-      try {
-        await line.reply(ctx.env, String(a.reply_token), text);
-        return { ok: true, sent: 'reply' };
-      } catch (e) {
-        console.error('line reply failed, pushing instead', String(e).slice(0, 200));   // replyToken の期限切れ・使用済みなど
+      for (const [i, msgs] of tries.entries()) {
+        try { await line.replyMessages(ctx.env, String(a.reply_token), msgs); return out('reply', i); }
+        catch (e) { console.error('line reply failed', String(e).slice(0, 300)); if (!/ 400:/.test(String(e))) break; }   // replyToken の期限切れ・使用済みなどは、プッシュへ
       }
     }
     // プッシュの宛先は、家族OSに結び付いた家族(1対1)か、家族のグループだけ
@@ -392,7 +414,10 @@ export const lineArchiveHandlers: Record<string, Handler> = {
       to = await familyGroupId(ctx.env);
       if (!to) throw new ToolError('家族の LINE グループが決まっていません');
     }
-    await line.push(ctx.env, to, text);
-    return { ok: true, sent: 'push', to: a.to_user ? 'user' : 'group' };
+    for (const [i, msgs] of tries.entries()) {
+      try { await line.pushMessages(ctx.env, to, msgs); return out('push', i, a.to_user ? 'user' : 'group'); }
+      catch (e) { if (i === tries.length - 1 || !/ 400:/.test(String(e))) throw e; console.error('line push (cards) failed, sending text', String(e).slice(0, 300)); }
+    }
+    throw new ToolError('LINE に送れませんでした');
   },
 };
