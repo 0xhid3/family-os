@@ -27,7 +27,7 @@ import { notifySafe } from './notify';
 import { familyGroupId } from './reminders';
 import { requireParent, ToolError, S, str, int, type Handler } from './toolkit';
 import * as line from './line';
-import { cardsFlex, cardsText, cleanCards } from './line-flex';
+import { cleanCards, cleanCompare, cleanDone, cleanFlex, cleanPick, replyFlexMessages, replyPlainText } from './line-flex';
 
 const MAX_MEDIA = 500 * 1024 * 1024;   // これより大きいものは本体を残さない(記録だけ)
 const MAX_TRIES = 20;                  // 取り出せない写真・動画をやり直す回数(10分ごと)
@@ -305,8 +305,14 @@ export const lineArchiveToolSpecs: ToolSpec[] = [
   },
   {
     name: 'send_line',
-    description: '家庭秘書として LINE に送る(親だけ)。LINE のトークンは使わずに、家族OSから送る。reply_token(webhook の replyToken)があれば、その発言のトークに返信で送る(通数に数えない)。reply_token がない・期限が切れたときはプッシュで送る(月の通数に数える): 1対1のトークの発言なら to_user にその人の userId を入れるとその人へ、入れなければ家族の LINE グループへ。'
-      + 'おすすめ・比べる・候補を挙げる・調べた結果など、選ぶものがある返事は cards で横にすべらせるカードにする(text はその前に出す短いひとこと。結論を1〜2文)。カード1枚が1つの候補: title(商品名など)・subtitle(ブランド・お店)・image_url(商品の画像。https。お店のページの画像)・price・tags(「おすすめ」「保温」など3つまで)・points(要点。5つまで、短く)・note・url(お店や出典のページ)。カードは10枚まで。ただのあいづち・確認・リマインドの受け付けは text だけでよい。',
+    description: '家庭秘書として LINE に送る(親だけ)。LINE のトークンは使わずに、家族OSから送る。reply_token(webhook の replyToken)があれば、その発言のトークに返信で送る(通数に数えない)。reply_token がない・期限が切れたときはプッシュで送る(月の通数に数える): 1対1のトークの発言なら to_user にその人の userId を入れるとその人へ、入れなければ家族の LINE グループへ。\n'
+      + '返事はカードにできる。text はカードの前に出すひとこと(結論を1〜2文)。中身だけを渡せば、見た目は家族OSがそろえる。返事に合う型を選ぶ(迷ったら cards):\n'
+      + '・cards … 候補を画像つきで横にすべらせる(おすすめを何個か挙げる。商品・お店・おでかけ先など)\n'
+      + '・compare … 2〜3個を同じ項目で比べる表(「AとBの違い」。最後に verdict で、どれを選ぶとよいかをひとこと)\n'
+      + '・pick … いちばんのおすすめを大きく、ほかの候補(others)を小さく並べる(「これにしたら?」と言いたいとき)\n'
+      + '・done … 頼まれたこと(リマインド・タスク・予定)を家族OSに入れたあとの確認。items に「いつ・何を」。url に家族OSの画面(#/tasks など)\n'
+      + '・flex … 上の型に合わないときだけ、Flex Message の contents(bubble か carousel)を自分で組んで渡す。白い地(#FFFFFF)・文字 #1D1D1F と #6E6E73・リンクと札は青(#0071E3、札の地 #E8F1FD)にそろえる。アクションは https の uri・message だけ。\n'
+      + '画像とリンクは https。画像は商品やお店のページにある画像の URL。ただのあいづち・短い返事は text だけでよい。カードを LINE に断られたら、中身を文にして送り直す。dry_run で、送らずに形だけを確かめられる。',
     parameters: S({
       text: str('送る文(5000文字まで)。cards があるときは、カードの前に出すひとこと'),
       cards: { type: 'array', description: 'カード(10枚まで)。おすすめ・比較・候補を返すとき', items: { type: 'object', properties: {
@@ -316,6 +322,25 @@ export const lineArchiveToolSpecs: ToolSpec[] = [
         points: { type: 'array', items: { type: 'string' }, description: '要点(5つまで)' }, note: { type: 'string', description: '補足' },
         url: { type: 'string', description: 'お店・出典のページ(https)' }, url_label: { type: 'string', description: 'リンクの文字(既定: 詳しく見る)' },
       }, required: ['title'] } },
+      compare: { type: 'object', description: '比較の表', properties: {
+        title: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } },
+        columns: { type: 'array', items: { type: 'string' }, description: '比べるもの(2〜3個)' },
+        rows: { type: 'array', items: { type: 'object', properties: { label: { type: 'string', description: '項目(国・特ちょう・値段 など)' }, values: { type: 'array', items: { type: 'string' }, description: 'columns と同じ順の値' } } } },
+        verdict: { type: 'string', description: 'どれを選ぶとよいか(ひとこと)' },
+        links: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' }, url: { type: 'string' } } }, description: 'お店・出典(3つまで)' },
+      } },
+      pick: { type: 'object', description: 'いちばんのおすすめと、ほかの候補', properties: {
+        label: { type: 'string', description: '札(既定: いちばんのおすすめ)' }, title: { type: 'string' }, subtitle: { type: 'string' }, image_url: { type: 'string' }, price: { type: 'string' },
+        summary: { type: 'string', description: 'すすめる理由(1〜2文)' }, points: { type: 'array', items: { type: 'string' } }, tags: { type: 'array', items: { type: 'string' } },
+        url: { type: 'string' }, url_label: { type: 'string' },
+        others: { type: 'array', description: 'ほかの候補(3つまで)', items: { type: 'object', properties: { title: { type: 'string' }, sub: { type: 'string', description: '値段・ひとこと' }, image_url: { type: 'string' }, url: { type: 'string' } } } },
+      } },
+      done: { type: 'object', description: '家族OSに入れたものの確認', properties: {
+        label: { type: 'string', description: '札(例: リマインド 2件)' }, title: { type: 'string', description: '何のことか' },
+        items: { type: 'array', items: { type: 'object', properties: { when: { type: 'string', description: '20:00・12/5 など' }, text: { type: 'string' } } } },
+        url: { type: 'string', description: '家族OSの画面(#/tasks・#/reminders など。https でも可)' }, url_label: { type: 'string' },
+      } },
+      flex: { type: 'object', description: '型に合わないときだけ: Flex Message の contents(type が bubble か carousel)' },
       dry_run: { type: 'boolean', description: 'true なら送らずに、LINE に受け付けてもらえる形かだけを確かめる' },
       reply_token: str('その発言の webhook の replyToken'), to_user: str('1対1のトークで話している人の userId(webhook の source.userId)。グループの発言なら入れない'),
     }),
@@ -387,18 +412,23 @@ export const lineArchiveHandlers: Record<string, Handler> = {
   async send_line(ctx, a) {
     requireParent(ctx, 'LINE に送ること');
     const text = String(a.text ?? '').trim();
-    const cards = cleanCards(a.cards);
-    if (!text && !cards.length) throw new ToolError('text(送る文)か cards(カード)を入れてください');
+    const r = { cards: cleanCards(a.cards), compare: cleanCompare(a.compare), pick: cleanPick(a.pick), done: cleanDone(a.done, ctx.env.APP_URL), flex: a.flex ? cleanFlex(a.flex) : null };
+    for (const [k, need] of [['compare', 'columns(2〜3個)と rows'], ['pick', 'title'], ['done', 'title か items']] as const)
+      if (a[k] && !r[k]) throw new ToolError(`${k} の中身が足りません(${need}を入れてください)`);
+    if (a.flex && !r.flex) throw new ToolError('flex は Flex Message の contents(type が bubble か carousel の JSON。50KB まで)を入れてください');
+    const flexes = replyFlexMessages(r, text.split('\n')[0]);
+    if (!text && !flexes.length) throw new ToolError('text(送る文)か、cards・compare・pick・done・flex のどれかを入れてください');
     // 送るもの: 文(あれば)→ カード。カードを受け付けてもらえなかったら、カードの中身を文にして送り直す
-    const rich = [...(text ? [line.textMessage(text)] : []), ...(cards.length ? [cardsFlex(cards, text.split('\n')[0])] : [])];
-    const plain = [line.textMessage([text, cardsText(cards)].filter(Boolean).join('\n\n'))];
-    const tries = cards.length ? [rich, plain] : [rich];
+    const rich = [...(text ? [line.textMessage(text)] : []), ...flexes].slice(0, 5);
+    const plainText = [text, replyPlainText(r)].filter(Boolean).join('\n\n') || 'カードを送れませんでした';
+    const plain = [line.textMessage(plainText)];
+    const tries = flexes.length ? [rich, plain] : [rich];
     // 送らずに、LINE に受け付けてもらえる形かだけを確かめる(通数に数えない)
     if (a.dry_run) {
       try { await line.validatePush(ctx.env, rich); return { ok: true, dry_run: true, valid: true, messages: rich.length }; }
       catch (e) { return { ok: true, dry_run: true, valid: false, error: String(e).slice(0, 500) }; }
     }
-    const out = (sent: string, i: number, to?: string) => ({ ok: true, sent, ...(to ? { to } : {}), ...(cards.length ? { cards: i === 0 ? cards.length : 0, ...(i ? { note: 'カードを LINE に受け付けてもらえなかったので、文で送りました(画像やリンクの URL を確かめてください)' } : {}) } : {}) });
+    const out = (sent: string, i: number, to?: string) => ({ ok: true, sent, ...(to ? { to } : {}), ...(flexes.length ? { cards: i === 0 ? flexes.length : 0, ...(i ? { note: 'カードを LINE に受け付けてもらえなかったので、文で送りました(画像やリンクの URL を確かめてください)' } : {}) } : {}) });
     if (a.reply_token) {
       for (const [i, msgs] of tries.entries()) {
         try { await line.replyMessages(ctx.env, String(a.reply_token), msgs); return out('reply', i); }
