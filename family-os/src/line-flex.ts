@@ -315,7 +315,7 @@ export function cardsText(cards: ReplyCard[]) {
 }
 
 // ── 比較(compare): 1枚に同じ項目を並べ、最後に「どれを選ぶか」をひとこと ──
-export type CompareCard = { title: string; tags?: string[]; columns: string[]; rows: { label: string; values: string[] }[]; verdict?: string; links?: { label: string; url: string }[] };
+export type CompareCard = { title: string; tags?: string[]; columns: string[]; items: { image_url?: string; url?: string }[]; rows: { label: string; values: string[] }[]; verdict?: string; links?: { label: string; url: string }[] };
 export function cleanCompare(v: any): CompareCard | null {
   if (!v || typeof v !== 'object') return null;
   const columns = (Array.isArray(v.columns) ? v.columns : []).map((c: unknown) => clip(c, 16)).filter(Boolean).slice(0, 3);
@@ -326,6 +326,10 @@ export function cleanCompare(v: any): CompareCard | null {
   if (!rows.length) return null;
   return {
     title: clip(v.title, 60) || columns.join(' と '), columns, rows,
+    // 比べるものごとの写真と、そのページ(columns と同じ順)
+    items: columns.map((_: string, i: number) => ({
+      image_url: httpsUrl(Array.isArray(v.images) ? v.images[i] : null) ?? undefined, url: httpsUrl(Array.isArray(v.urls) ? v.urls[i] : null) ?? undefined,
+    })),
     tags: (Array.isArray(v.tags) ? v.tags : []).map((t: unknown) => clip(t, 16)).filter(Boolean).slice(0, 3),
     verdict: clip(v.verdict, 200) || undefined,
     links: (Array.isArray(v.links) ? v.links : []).map((l: any) => ({ label: clip(l?.label, 20) || '詳しく見る', url: httpsUrl(l?.url) ?? '' })).filter((l: { url: string }) => l.url).slice(0, 3),
@@ -340,7 +344,11 @@ function compareBubble(c: CompareCard) {
   const cell = (t: string, o: Record<string, unknown> = {}) => text(t, { size: 'xs', color: BODY, flex: 3, ...o });
   const body: unknown[] = [tags([tag('比較', { color: BRAND, bg: BRAND_BG }), ...(c.tags ?? []).map((t) => tag(t))], 'none'),
     text(c.title, { size: 'lg', weight: 'bold', color: TEXT, margin: 'md', maxLines: 2 }),
-    box('horizontal', [text(' ', { size: 'xs', flex: 2 }), ...c.columns.map((h) => cell(h, { weight: 'bold', color: TEXT }))], { margin: 'lg', spacing: 'sm' })];
+    ...(c.items.some((x) => x.image_url) ? [box('horizontal', [text(' ', { size: 'xs', flex: 2 }), ...c.items.map((x, i) => box('vertical', x.image_url
+      ? [{ type: 'image', url: x.image_url, size: 'full', aspectMode: 'cover', aspectRatio: '1:1' }] : [text(' ', { size: 'xs' })],
+    { flex: 3, cornerRadius: '8px', backgroundColor: LAYER2, ...(x.url ? { action: { type: 'uri', label: c.columns[i].slice(0, 20), uri: x.url } } : {}) }))], { margin: 'lg', spacing: 'sm' })] : []),
+    box('horizontal', [text(' ', { size: 'xs', flex: 2 }), ...c.columns.map((h, i) => cell(h, { weight: 'bold', color: c.items[i]?.url ? LINK : TEXT,
+      ...(c.items[i]?.url ? { action: { type: 'uri', label: h.slice(0, 20), uri: c.items[i].url! } } : {}) }))], { margin: c.items.some((x) => x.image_url) ? 'sm' : 'lg', spacing: 'sm' })];
   for (const r of c.rows) body.push(line(), box('horizontal', [text(r.label, { size: 'xs', color: TEXT2, flex: 2 }), ...r.values.map((v) => cell(v))], { margin: 'sm', spacing: 'sm' }));
   if (c.verdict) body.push(box('vertical', [text(c.verdict, { size: 'sm', color: TEXT })], { backgroundColor: LAYER2, cornerRadius: '10px', paddingAll: '10px', margin: 'lg' }));
   return { type: 'bubble', size: 'mega', body: box('vertical', body, { paddingAll: '16px', backgroundColor: LAYER }), ...footerLinks(c.links ?? []) };
