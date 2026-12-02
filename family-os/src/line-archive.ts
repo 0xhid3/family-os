@@ -27,6 +27,7 @@ import { notifySafe } from './notify';
 import { familyGroupId } from './reminders';
 import { requireParent, ToolError, S, str, int, type Handler } from './toolkit';
 import * as line from './line';
+import { findOgImage } from './insight-image';
 import { cleanCards, cleanCompare, cleanDone, cleanFlex, cleanPick, replyFlexMessages, replyPlainText } from './line-flex';
 
 const MAX_MEDIA = 500 * 1024 * 1024;   // これより大きいものは本体を残さない(記録だけ)
@@ -312,7 +313,7 @@ export const lineArchiveToolSpecs: ToolSpec[] = [
       + '・pick … いちばんのおすすめを大きく、ほかの候補(others)を小さく並べる(「これにしたら?」と言いたいとき)\n'
       + '・done … 頼まれたこと(リマインド・タスク・予定)を家族OSに入れたあとの確認。items に「いつ・何を」。url に家族OSの画面(#/tasks など)\n'
       + '・flex … 上の型に合わないときだけ、Flex Message の contents(bubble か carousel)を自分で組んで渡す。白い地(#FFFFFF)・文字 #1D1D1F と #6E6E73・リンクと札は青(#0071E3、札の地 #E8F1FD)にそろえる。アクションは https の uri・message だけ。\n'
-      + '画像とリンクは https。画像は商品やお店のページにある画像の URL。ただのあいづち・短い返事は text だけでよい。カードを LINE に断られたら、中身を文にして送り直す。dry_run で、送らずに形だけを確かめられる。',
+      + 'カードには、できるだけ画像を付ける: 候補ごとに image_url(商品やお店のページにある画像。JPEG か PNG)を入れる。分からなければ url(商品やお店のページ)だけでよく、家族OSがそのページの代表の画像を探して付ける。画像とリンクは https。ただのあいづち・短い返事は text だけでよい。カードを LINE に断られたら、中身を文にして送り直す。dry_run で、送らずに形だけを確かめられる。',
     parameters: S({
       text: str('送る文(5000文字まで)。cards があるときは、カードの前に出すひとこと'),
       cards: { type: 'array', description: 'カード(10枚まで)。おすすめ・比較・候補を返すとき', items: { type: 'object', properties: {
@@ -346,6 +347,35 @@ export const lineArchiveToolSpecs: ToolSpec[] = [
     }),
   },
 ];
+
+// カードの画像: 画像のない候補にリンク(url)があれば、そのページの代表の画像(og:image)を探して付ける。
+// LINE のカードに出せるのは JPEG と PNG だけなので、それ以外は付けない。返信の期限があるので、全部で6秒まで
+type WithImage = { image_url?: string; url?: string };
+async function fillImages(r: { cards: WithImage[]; pick: (WithImage & { others?: WithImage[] }) | null }): Promise<{ images_added?: number; hint?: string }> {
+  const items: WithImage[] = [...r.cards, ...(r.pick ? [r.pick, ...(r.pick.others ?? [])] : [])];
+  const want = items.filter((x) => !x.image_url && x.url).slice(0, 10);
+  let added = 0;
+  if (want.length) {
+    const look = Promise.all(want.map(async (x) => {
+      const img = await findOgImage(x.url!);
+      if (img && await isLineImage(img)) { x.image_url = img; added++; }
+    }));
+    await Promise.race([look, new Promise((res) => setTimeout(res, 6000))]);
+  }
+  const bare = items.filter((x) => !x.image_url).length;
+  return {
+    ...(added ? { images_added: added } : {}),
+    ...(bare ? { hint: `画像のない候補が${bare}件あります。次からは、候補ごとに image_url(商品やお店のページにある画像。JPEG か PNG)か、url(そのページ。家族OSが代表の画像を探して付ける)を入れてください。` } : {}),
+  };
+}
+async function isLineImage(url: string): Promise<boolean> {
+  try {
+    const res = await fetch(url, { method: 'HEAD', redirect: 'follow', signal: AbortSignal.timeout(3000) });
+    const type = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+    if (res.ok && type) return type === 'image/jpeg' || type === 'image/png';
+  } catch { /* HEAD を受け付けないところは、拡張子で見る */ }
+  return /\.(jpe?g|png)(\?|$)/i.test(url);
+}
 
 const MEDIA_TYPES = new Set(['image', 'video', 'audio', 'file']);
 const MAX_INLINE_IMAGE = 4 * 1024 * 1024;   // これより大きい写真は画像では返さず、url だけ
@@ -416,6 +446,7 @@ export const lineArchiveHandlers: Record<string, Handler> = {
     for (const [k, need] of [['compare', 'columns(2〜3個)と rows'], ['pick', 'title'], ['done', 'title か items']] as const)
       if (a[k] && !r[k]) throw new ToolError(`${k} の中身が足りません(${need}を入れてください)`);
     if (a.flex && !r.flex) throw new ToolError('flex は Flex Message の contents(type が bubble か carousel の JSON。50KB まで)を入れてください');
+    const images = await fillImages(r);
     const flexes = replyFlexMessages(r, text.split('\n')[0]);
     if (!text && !flexes.length) throw new ToolError('text(送る文)か、cards・compare・pick・done・flex のどれかを入れてください');
     // 送るもの: 文(あれば)→ カード。カードを受け付けてもらえなかったら、カードの中身を文にして送り直す
@@ -425,10 +456,10 @@ export const lineArchiveHandlers: Record<string, Handler> = {
     const tries = flexes.length ? [rich, plain] : [rich];
     // 送らずに、LINE に受け付けてもらえる形かだけを確かめる(通数に数えない)
     if (a.dry_run) {
-      try { await line.validatePush(ctx.env, rich); return { ok: true, dry_run: true, valid: true, messages: rich.length }; }
-      catch (e) { return { ok: true, dry_run: true, valid: false, error: String(e).slice(0, 500) }; }
+      try { await line.validatePush(ctx.env, rich); return { ok: true, dry_run: true, valid: true, messages: rich.length, ...images }; }
+      catch (e) { return { ok: true, dry_run: true, valid: false, error: String(e).slice(0, 500), ...images }; }
     }
-    const out = (sent: string, i: number, to?: string) => ({ ok: true, sent, ...(to ? { to } : {}), ...(flexes.length ? { cards: i === 0 ? flexes.length : 0, ...(i ? { note: 'カードを LINE に受け付けてもらえなかったので、文で送りました(画像やリンクの URL を確かめてください)' } : {}) } : {}) });
+    const out = (sent: string, i: number, to?: string) => ({ ok: true, sent, ...(to ? { to } : {}), ...images, ...(flexes.length ? { cards: i === 0 ? flexes.length : 0, ...(i ? { note: 'カードを LINE に受け付けてもらえなかったので、文で送りました(画像やリンクの URL を確かめてください)' } : {}) } : {}) });
     if (a.reply_token) {
       for (const [i, msgs] of tries.entries()) {
         try { await line.replyMessages(ctx.env, String(a.reply_token), msgs); return out('reply', i); }
