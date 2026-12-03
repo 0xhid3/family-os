@@ -393,8 +393,8 @@ export async function runBabyNudges(env: Env): Promise<{ sent: number }> {
     try {
       // 保育園にいる時間は知らせない
       const nursery = await env.DB.prepare(
-        `SELECT 1 FROM events WHERE kind = 'nursery' AND starts_at <= ? AND coalesce(ends_at, starts_at) > ? AND (participant_ids IS NULL OR participant_ids LIKE ?) LIMIT 1`,
-      ).bind(nowAt, nowAt, `%${kid.id}%`).first();
+        `SELECT 1 FROM events WHERE kind = 'nursery' AND starts_at <= ? AND coalesce(ends_at, starts_at) > ? AND (participant_ids IS NULL OR EXISTS (SELECT 1 FROM json_each(events.participant_ids) WHERE value = ?)) LIMIT 1`,
+      ).bind(nowAt, nowAt, kid.id).first();
       if (nursery) continue;
       const { nudges } = await rhythmNow(env, kid.id, nowAt);
       // 時間帯が始まる15分前〜始まって15分まで

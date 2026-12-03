@@ -8,7 +8,7 @@
 import { EmailMessage } from 'cloudflare:email';
 import type { Env, Member } from './types';
 import { ToolError, type Ctx, type Handler, requireParent, resolveMember, S, str, int } from './toolkit';
-import { addDays, todayJST, weekdayOf } from './time';
+import { addDays, dayAfter, todayJST, weekdayOf } from './time';
 import { notifySafe } from './notify';
 import { brandInfo } from './brand';
 
@@ -159,8 +159,8 @@ export async function syncRunInvites(env: Env): Promise<{ sent: number; cancelle
   const rows = (await env.DB.prepare(
     `SELECT e.id, e.starts_at, e.ends_at, c.url, c.invite_email FROM events e
      JOIN calendars c ON c.member_id = e.driver_id AND c.status = 'active' AND c.send_invites = 1
-     WHERE e.kind IN ('dropoff', 'pickup') AND substr(e.starts_at, 1, 10) BETWEEN ? AND ? AND e.ends_at IS NOT NULL`,
-  ).bind(today, addDays(today, HORIZON_DAYS)).all<{ id: number; starts_at: string; ends_at: string; url: string; invite_email: string | null }>()).results;
+     WHERE e.kind IN ('dropoff', 'pickup') AND e.starts_at >= ? AND e.starts_at < ? AND e.ends_at IS NOT NULL`,
+  ).bind(today, dayAfter(addDays(today, HORIZON_DAYS))).all<{ id: number; starts_at: string; ends_at: string; url: string; invite_email: string | null }>()).results;
   const desired = new Map<string, Desired>();
   for (const r of rows) {
     const email = inviteAddress(r);
@@ -288,8 +288,8 @@ export const schoolRunHandlers: Record<string, Handler> = {
     for (const d of a.days as { date: string; start?: string; end?: string; off?: boolean }[]) {
       const date = okDate(d.date);
       const existing = await ctx.env.DB.prepare(
-        `SELECT id FROM events WHERE kind = 'nursery' AND substr(starts_at, 1, 10) = ? AND EXISTS (SELECT 1 FROM json_each(events.participant_ids) WHERE value = ?)`,
-      ).bind(date, child.id).first<{ id: number }>();
+        `SELECT id FROM events WHERE kind = 'nursery' AND starts_at >= ? AND starts_at < ? AND EXISTS (SELECT 1 FROM json_each(events.participant_ids) WHERE value = ?)`,
+      ).bind(date, dayAfter(date), child.id).first<{ id: number }>();
       if (d.off) {
         if (existing) await ctx.env.DB.batch([
           ctx.env.DB.prepare(`DELETE FROM events WHERE parent_event_id = ?`).bind(existing.id),
@@ -351,10 +351,10 @@ export const schoolRunHandlers: Record<string, Handler> = {
     const today = todayJST();
     // 何分前を変えたら、今日から先の送り・お迎えの時刻を置き直す
     if (a.lead_minutes !== undefined) {
-      for (const n of (await ctx.env.DB.prepare(`SELECT id FROM events WHERE kind = 'nursery' AND substr(starts_at, 1, 10) >= ?`).bind(today).all<{ id: number }>()).results) await refreshRuns(ctx.env, n.id);
+      for (const n of (await ctx.env.DB.prepare(`SELECT id FROM events WHERE kind = 'nursery' AND starts_at >= ?`).bind(today).all<{ id: number }>()).results) await refreshRuns(ctx.env, n.id);
     }
     if (a.reassign) {
-      for (const r of (await ctx.env.DB.prepare(`SELECT id, kind, starts_at FROM events WHERE kind IN ('dropoff', 'pickup') AND substr(starts_at, 1, 10) >= ?`).bind(today).all<{ id: number; kind: RunKind; starts_at: string }>()).results) {
+      for (const r of (await ctx.env.DB.prepare(`SELECT id, kind, starts_at FROM events WHERE kind IN ('dropoff', 'pickup') AND starts_at >= ?`).bind(today).all<{ id: number; kind: RunKind; starts_at: string }>()).results) {
         await ctx.env.DB.prepare(`UPDATE events SET driver_id = ? WHERE id = ?`).bind(driverFor(s, r.kind, r.starts_at.slice(0, 10)), r.id).run();
       }
     }

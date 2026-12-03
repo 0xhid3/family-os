@@ -4,6 +4,7 @@
 //   すべて親だけ。
 import type { Env, ToolSpec } from './types';
 import { addDays, todayJST } from './time';
+import { likeContains } from './like';
 import { ToolError, type Ctx, type Handler, requireParent, requireAdmin, resolveMember, update, getRow, S, str, int } from './toolkit';
 
 export const CATEGORIES: Record<string, string[]> = {
@@ -339,7 +340,7 @@ export const financeToolSpecs: ToolSpec[] = [
 
 async function accountId(ctx: Ctx, name: unknown): Promise<number | null> {
   if (!name) return null;
-  const a = await ctx.env.DB.prepare(`SELECT id FROM fin_accounts WHERE name = ? OR name LIKE ? ORDER BY (name = ?) DESC LIMIT 1`).bind(name, `%${name}%`, name).first<{ id: number }>();
+  const a = await ctx.env.DB.prepare(`SELECT id FROM fin_accounts WHERE name = ? OR name LIKE ? ORDER BY (name = ?) DESC LIMIT 1`).bind(name, likeContains(String(name)), name).first<{ id: number }>();
   if (!a) throw new ToolError(`口座「${name}」が見つかりません(manage_accounts で追加できます)`);
   return a.id;
 }
@@ -431,7 +432,7 @@ export const financeHandlers: Record<string, Handler> = {
     if (a.month) { where.push('t.date BETWEEN ? AND ?'); binds.push(`${a.month}-01`, `${a.month}-31`); }
     if (a.category) { where.push('t.category = ?'); binds.push(resolveCategory(a.category)); }
     if (a.unconfirmed) where.push(`t.status = 'unconfirmed'`);
-    if (a.query) { where.push('(t.payee LIKE ? OR t.memo LIKE ?)'); binds.push(`%${a.query}%`, `%${a.query}%`); }
+    if (a.query) { where.push('(t.payee LIKE ? OR t.memo LIKE ?)'); const q = likeContains(String(a.query)); binds.push(q, q); }
     const limit = Math.min(Math.max(Number(a.limit) || 100, 1), 500);
     return (await ctx.env.DB.prepare(
       `SELECT t.id, t.date, t.amount, t.category, t.payee, t.memo, t.status, t.source, (SELECT name FROM fin_accounts WHERE id = t.account_id) AS account

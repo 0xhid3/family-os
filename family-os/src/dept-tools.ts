@@ -1,6 +1,7 @@
 // 第2段階の道具: 健康・つきあい・学び・家族経営の記録と、期限が近いもの(リマインド)
 import type { ToolSpec } from './types';
 import { addDays, todayJST } from './time';
+import { likeContains } from './like';
 import {
   ToolError, type Ctx, type Handler, resolveDept, isParent, requireParent, ageLabel, resolveMember, activeMembers,
   pick, update, getRow, col, S, str, int, DEPT, DATE,
@@ -331,7 +332,7 @@ export const deptHandlers: Record<string, Handler> = {
     const where = [`status = 'active'`];
     const binds: unknown[] = [];
     if (a.side) { where.push('side = ?'); binds.push(a.side); }
-    if (a.query) { where.push('(name LIKE ? OR kana LIKE ? OR relation LIKE ? OR household LIKE ?)'); const q = `%${a.query}%`; binds.push(q, q, q, q); }
+    if (a.query) { where.push('(name LIKE ? OR kana LIKE ? OR relation LIKE ? OR household LIKE ?)'); const q = likeContains(String(a.query)); binds.push(q, q, q, q); }
     return (await ctx.env.DB.prepare(
       `SELECT id, name, kana, relation, side, household, birthday, phone, address, notes FROM contacts WHERE ${where.join(' AND ')} ORDER BY household, kana, name LIMIT 300`,
     ).bind(...binds).all()).results;
@@ -361,7 +362,7 @@ export const deptHandlers: Record<string, Handler> = {
     requireParent(ctx, '贈り物の記録');
     let contactId: number | null = null, person = text(a.person, 60);
     if (a.contact) {
-      const c = await ctx.env.DB.prepare(`SELECT id, name FROM contacts WHERE status = 'active' AND (name = ? OR name LIKE ?) LIMIT 1`).bind(a.contact, `%${a.contact}%`).first<{ id: number; name: string }>();
+      const c = await ctx.env.DB.prepare(`SELECT id, name FROM contacts WHERE status = 'active' AND (name = ? OR name LIKE ?) LIMIT 1`).bind(a.contact, likeContains(String(a.contact))).first<{ id: number; name: string }>();
       if (c) contactId = c.id; else person = person ?? text(a.contact, 60);
     }
     if (!contactId && !person) throw new ToolError('相手(contact か person)を入れてください');
@@ -396,7 +397,7 @@ export const deptHandlers: Record<string, Handler> = {
     const binds: unknown[] = [];
     if (a.direction) { where.push('g.direction = ?'); binds.push(a.direction); }
     if (a.pending_only) where.push(`g.return_status = 'pending'`);
-    if (a.contact) { where.push('(c.name LIKE ? OR g.person LIKE ?)'); binds.push(`%${a.contact}%`, `%${a.contact}%`); }
+    if (a.contact) { where.push('(c.name LIKE ? OR g.person LIKE ?)'); const q = likeContains(String(a.contact)); binds.push(q, q); }
     return (await ctx.env.DB.prepare(
       `SELECT g.id, g.direction, coalesce(c.name, g.person) AS who, c.relation, g.occasion, g.item, g.amount, g.gift_on, g.return_status, g.return_due, g.return_item, g.return_on, g.notes
        FROM gifts g LEFT JOIN contacts c ON c.id = g.contact_id ${where.length ? 'WHERE ' + where.join(' AND ') : ''}

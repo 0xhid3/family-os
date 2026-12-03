@@ -26,6 +26,7 @@ import type { Env, Member, ToolSpec } from './types';
 import { notifySafe } from './notify';
 import { familyGroupId } from './reminders';
 import { requireParent, ToolError, S, str, int, type Handler } from './toolkit';
+import { likeContains } from './like';
 import * as line from './line';
 import { findOgImage } from './insight-image';
 import { cleanCards, cleanCompare, cleanDone, cleanFlex, cleanPick, replyFlexMessages, replyPlainText } from './line-flex';
@@ -245,7 +246,7 @@ async function listMessages(env: Env, q: string, who: string, before: string | n
   const where: string[] = [], binds: unknown[] = [];
   for (const w of q.normalize('NFKC').trim().split(/\s+/).filter(Boolean).slice(0, 5)) {
     where.push(`(l.text LIKE ? ESCAPE '\\' OR l.file_name LIKE ? ESCAPE '\\')`);
-    const like = `%${w.replace(/[\\%_]/g, (c) => '\\' + c)}%`;
+    const like = likeContains(w, true);
     binds.push(like, like);
   }
   if (who) { where.push(`${WHO} = ?`); binds.push(who); }
@@ -392,7 +393,7 @@ export const lineArchiveHandlers: Record<string, Handler> = {
     const limit = Math.min(Math.max(Number(a.limit) || 50, 1), 200);
     const where: string[] = [], binds: unknown[] = [];
     for (const w of String(a.q ?? '').normalize('NFKC').trim().split(/\s+/).filter(Boolean).slice(0, 5)) {
-      const like = `%${w.replace(/[\\%_]/g, (c) => '\\' + c)}%`;
+      const like = likeContains(w, true);
       where.push(`(l.text LIKE ? ESCAPE '\\' OR l.file_name LIKE ? ESCAPE '\\')`); binds.push(like, like);
     }
     if (a.who) { where.push(`${WHO} = ?`); binds.push(String(a.who)); }

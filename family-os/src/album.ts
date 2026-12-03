@@ -1,6 +1,7 @@
 import { notifyThreadComment, notifyThreadLike } from './feed';
 import type { Env, Member } from './types';
 import { todayJST } from './time';
+import { likeContains } from './like';
 
 // アルバムの API(画面から使う。ログインした家族だけ)。
 //   写真・動画の本体は R2 に置き、ここで権限を確かめてから配る。
@@ -67,7 +68,7 @@ async function memories(env: Env) {
   const photos = (await env.DB.prepare(
     `SELECT p.id, p.album_id, a.title AS album_title, p.kind, p.taken_at, p.thumb_key IS NOT NULL AS has_thumb
      FROM photos p JOIN albums a ON a.id = p.album_id
-     WHERE p.status = 'ready' AND p.taken_at IS NOT NULL AND substr(p.taken_at, 6, 5) = ? AND substr(p.taken_at, 1, 4) < ?
+     WHERE p.status = 'ready' AND p.taken_at IS NOT NULL AND substr(p.taken_at, 6, 5) = ? AND p.taken_at < ?
      ORDER BY p.taken_at DESC, p.id LIMIT 12`,
   ).bind(today.slice(5, 10), today.slice(0, 4)).all<{ id: number; album_id: number; album_title: string; kind: string; taken_at: string; has_thumb: number }>()).results;
   return { today, photos: photos.map((p) => ({ ...p, years_ago: Number(today.slice(0, 4)) - Number(p.taken_at.slice(0, 4)) })) };
@@ -106,7 +107,7 @@ async function listAlbums(env: Env, me: Member) {
 async function searchComments(env: Env, q: string) {
   const words = q.normalize('NFKC').trim().split(/\s+/).filter(Boolean).slice(0, 5);
   if (!words.length) return { photos: [] };
-  const like = (w: string) => `%${w.replace(/[\\%_]/g, (c) => '\\' + c)}%`;
+  const like = (w: string) => likeContains(w, true);
   const rows = (await env.DB.prepare(
     `SELECT c.photo_id AS id, p.album_id, a.title AS album_title, p.kind, p.thumb_key IS NOT NULL AS has_thumb, c.body, m.name AS by, c.created_at
      FROM photo_comments c JOIN photos p ON p.id = c.photo_id JOIN albums a ON a.id = p.album_id LEFT JOIN members m ON m.id = c.member_id
