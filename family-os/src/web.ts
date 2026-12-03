@@ -313,10 +313,20 @@ const TIMELINE_PAGE = 30;
 const ISO = (col: string) => `CASE WHEN ${col} LIKE '%T%' THEN ${col} ELSE replace(${col}, ' ', 'T') || 'Z' END`;
 const WHO = (col: string) => `(SELECT name FROM members WHERE id = ${col})`;
 
-// 列: type, id, at, dept, actor, title, d1〜d4(種類ごとの補足)
+// k は、データベースに入っているままの時刻。新しい順に並べるときと、前のページの続きから引くときに使う。
+// at(ISO に直したもの)で並べると索引が使えず、表を丸ごと読むことになるため。
+// 時刻の書き方は列ごとにそろっている。ほとんどは SQLite の 'YYYY-MM-DD HH:MM:SS'。下の列だけは ISO(Z 付き)で入る
+const ISO_KEYS = new Set(['t.completed_at', 'r.decided_at']);
+const ISO_KEY_MARK = '/*iso-key*/';
+
+// 列: type, id, at, dept, actor, title, d1〜d4(種類ごとの補足), k
 const part = (type: string, id: string, at: string, dept: string, actor: string, title: string, d: string[], from: string) =>
   `SELECT ${type} AS type, ${id} AS id, ${ISO(at)} AS at, ${dept} AS dept, ${actor} AS actor, ${title} AS title,
-     ${d[0] ?? 'NULL'} AS d1, ${d[1] ?? 'NULL'} AS d2, ${d[2] ?? 'NULL'} AS d3, ${d[3] ?? 'NULL'} AS d4, ${d[4] ?? 'NULL'} AS d5 ${from}`;
+     ${d[0] ?? 'NULL'} AS d1, ${d[1] ?? 'NULL'} AS d2, ${d[2] ?? 'NULL'} AS d3, ${d[3] ?? 'NULL'} AS d4, ${d[4] ?? 'NULL'} AS d5,
+     ${at} AS k ${ISO_KEYS.has(at) ? ISO_KEY_MARK : ''} ${from}`;
+
+// 写真の投稿は、同じアルバム・同じ人・同じ分の写真を1つにまとめるので、まとめる前に読む範囲を分の単位で区切る(timeline の photoWindow)
+const PHOTO_WINDOW = '/*photo-window*/';
 
 const TIMELINE_PARTS: Record<string, string[]> = {
   tasks: [
@@ -366,19 +376,23 @@ const TIMELINE_PARTS: Record<string, string[]> = {
   ],
   // 写真: 同じアルバムに同じ人が同じ時間(分)に上げたものを1つの投稿にまとめる
   album: [
-    part(`'photos_added'`, 'max(p.id)', 'min(p.created_at)', 'max(a.department_id)', WHO('p.uploaded_by'), 'max(a.title)',
-      ['count(*)', `group_concat(p.id)`, 'max(a.id)'],
-      `FROM photos p JOIN albums a ON a.id = p.album_id WHERE p.status = 'ready'
-       GROUP BY p.album_id, p.uploaded_by, substr(p.created_at, 1, 16)`),
+    // 写真の表だけでまとめてから(索引だけで読める)、まとめた投稿ごとにアルバムをつなぐ
+    part(`'photos_added'`, 'g.last_id', 'g.first_at', 'a.department_id', WHO('g.uploaded_by'), 'a.title',
+      ['g.n', 'g.ids', 'a.id'],
+      `FROM (SELECT p.album_id, p.uploaded_by, max(p.id) AS last_id, min(p.created_at) AS first_at, count(*) AS n, group_concat(p.id) AS ids
+         FROM photos p WHERE p.status = 'ready' ${PHOTO_WINDOW}
+         GROUP BY p.album_id, p.uploaded_by, substr(p.created_at, 1, 16)) g
+       CROSS JOIN albums a ON a.id = g.album_id`),
     part(`'album_created'`, 'a.id', 'a.created_at', 'a.department_id', WHO('a.created_by'), 'a.title',
       ['a.event_date', 'a.description'], 'FROM albums a'),
     // いいね(1枚に1人1つ)。id は写真と人の組から作る
     part(`'photo_liked'`, 'l.photo_id * 1000 + l.member_id', 'l.created_at', 'a.department_id', WHO('l.member_id'), 'a.title',
       ['l.photo_id', 'a.id', `(SELECT name FROM members WHERE id = p.uploaded_by)`],
-      `FROM photo_likes l JOIN photos p ON p.id = l.photo_id JOIN albums a ON a.id = p.album_id WHERE p.status = 'ready'`),
+      // CROSS JOIN は、いいねの表から読むための指定(ふつうの JOIN だと、写真の表を丸ごと読む順を選ぶことがある)
+      `FROM photo_likes l CROSS JOIN photos p ON p.id = l.photo_id CROSS JOIN albums a ON a.id = p.album_id WHERE p.status = 'ready'`),
     part(`'photo_commented'`, 'c.id', 'c.created_at', 'a.department_id', WHO('c.member_id'), 'a.title',
       ['c.photo_id', 'a.id', 'c.body'],
-      `FROM photo_comments c JOIN photos p ON p.id = c.photo_id JOIN albums a ON a.id = p.album_id WHERE p.status = 'ready'`),
+      `FROM photo_comments c CROSS JOIN photos p ON p.id = c.photo_id CROSS JOIN albums a ON a.id = p.album_id WHERE p.status = 'ready'`),
   ],
   mail: [
     part(`'mail_received'`, 'x.id', 'x.received_at', 'x.department_id', 'NULL', 'x.subject',
@@ -407,7 +421,13 @@ function childWhere(me: Member): { where: string[]; binds: unknown[] } {
 export async function feedItemVisible(env: Env, me: Member, type: string, id: number): Promise<boolean> {
   if (me.role === 'parent') return true;
   const c = childWhere(me);
-  const parts = Object.entries(TIMELINE_PARTS).filter(([g]) => g !== 'documents' && g !== 'mail').flatMap(([, ps]) => ps);
+  // その種類の投稿を作る部分だけを調べる(ほかの部分まで読むと、写真の表などを丸ごと読むことになる)
+  const parts = Object.entries(TIMELINE_PARTS).filter(([g]) => g !== 'documents' && g !== 'mail').flatMap(([, ps]) => ps)
+    .filter((p) => {
+      const m = /^SELECT '([a-z_]+)'( AS type| \|\|)/.exec(p);
+      return !m || (m[2] === ' AS type' ? m[1] === type : type.startsWith(m[1]));
+    });
+  if (!parts.length) return false;
   const res = await env.DB.batch(parts.map((p) => env.DB.prepare(
     `SELECT 1 FROM (${p}) WHERE type = ? AND id = ? AND ${c.where.join(' AND ')} LIMIT 1`,
   ).bind(type, id, ...c.binds)));
@@ -428,19 +448,52 @@ async function timeline(env: Env, me: Member, kind: string, before: string | nul
   // 本人が「しまった」投稿は出さない(src/feed.ts)
   where.push(`NOT EXISTS (SELECT 1 FROM feed_hidden h WHERE h.member_id = ? AND h.item_type = type AND h.item_id = id)`); binds.push(me.id);
   const baseWhere = [...where], baseBinds = [...binds];
-  if (before) { where.push('at < ?'); binds.push(before); }
-  // D1 は1つの SELECT で束ねられる数に上限があるので、種類ごとに引いてから並べる
-  const results = await env.DB.batch(parts.map((p) => env.DB.prepare(
-    `SELECT * FROM (${p}) ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY at DESC, id DESC LIMIT ${TIMELINE_PAGE}`,
-  ).bind(...binds)));
-  const rows = results.flatMap((r) => r.results as any[])
+  where.push('k IS NOT NULL');
+  const win = parts.some((p) => p.includes(PHOTO_WINDOW)) ? await photoWindow(env, before) : null;
+  // D1 は1つの SELECT で束ねられる数に上限があるので、種類ごとに引いてから並べる。
+  // 種類ごとに、入っているままの時刻(k)で絞って並べる。こうすると索引が使え、新しいほうから必要なぶんだけ読む
+  const results = await env.DB.batch(parts.map((p) => {
+    const w = [...where], b: unknown[] = [];
+    let sql = p;
+    if (p.includes(PHOTO_WINDOW)) { sql = p.replace(PHOTO_WINDOW, 'AND p.created_at >= ? AND p.created_at < ?'); b.push(win!.floor, win!.ceil); }
+    b.push(...binds);
+    if (before) { w.push('k < ?'); b.push(p.includes(ISO_KEY_MARK) ? before : sqliteTime(before)); }
+    return env.DB.prepare(`SELECT * FROM (${sql}) WHERE ${w.join(' AND ')} ORDER BY k DESC, id DESC LIMIT ${TIMELINE_PAGE}`).bind(...b);
+  }));
+  let rows = results.flatMap((r) => r.results as any[])
     .filter((r) => r.at)
-    .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : b.id - a.id))
-    .slice(0, TIMELINE_PAGE);
-  const next = rows.length === TIMELINE_PAGE ? rows[rows.length - 1].at : null;
+    .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : b.id - a.id));
+  // 写真の読む範囲より古い投稿は、このページに出さない(その間の写真の投稿を飛ばさないため)。次のページは範囲の端から
+  const floorAt = win?.full && win.floor ? `${win.floor.replace(' ', 'T')}:00Z` : null;
+  if (floorAt) rows = rows.filter((r) => r.at >= floorAt);
+  rows = rows.slice(0, TIMELINE_PAGE);
+  const next = rows.length === TIMELINE_PAGE ? rows[rows.length - 1].at : floorAt;
+  for (const r of rows) delete r.k;
   const items = await bumpInsightThreads(env, rows, baseWhere, baseBinds);
   await annotate(env, items, me.id);
   return { items, next };
+}
+
+// ISO の時刻('YYYY-MM-DDTHH:MM:SS(.sss)Z')を、SQLite の書き方('YYYY-MM-DD HH:MM:SS')に直す。
+// 秒より細かいところは切り捨てる(at < before と k < この値は、同じ行を選ぶ)
+function sqliteTime(iso: string): string {
+  return iso.replace('T', ' ').replace(/Z$/, '').slice(0, 19);
+}
+
+// 写真の投稿をまとめる範囲。続きの位置から古いほうへ、写真のある分を TIMELINE_PAGE + 1 個たどる(索引で1件ずつ引くので、表は丸ごと読まない)。
+// floor はいちばん古い分('YYYY-MM-DD HH:MM')、ceil は続きの位置の分の終わり。full は、もっと古い写真が残っていること
+async function photoWindow(env: Env, before: string | null): Promise<{ floor: string | null; ceil: string; full: boolean }> {
+  const ceil = before ? `${sqliteTime(before).slice(0, 16)}:60` : '9999';
+  const hops = TIMELINE_PAGE + 1;
+  const r = await env.DB.prepare(
+    `WITH RECURSIVE hop(m, n) AS (
+       SELECT (SELECT substr(created_at, 1, 16) FROM photos WHERE status = 'ready' AND created_at < ?1 ORDER BY created_at DESC LIMIT 1), 1
+       UNION ALL
+       SELECT (SELECT substr(created_at, 1, 16) FROM photos WHERE status = 'ready' AND created_at < hop.m ORDER BY created_at DESC LIMIT 1), n + 1
+       FROM hop WHERE hop.m IS NOT NULL AND n < ?2
+     ) SELECT min(m) AS floor, count(m) AS n FROM hop`,
+  ).bind(ceil, hops).first<{ floor: string | null; n: number }>();
+  return { floor: r?.floor ?? null, ceil, full: (r?.n ?? 0) >= hops };
 }
 
 // 提案へのコメントは、コメントごとの投稿にせず、もとの提案の投稿を新しいコメントの位置に上げる(X のように、同じ投稿は1つだけ)。
