@@ -24,6 +24,15 @@ function jstNow() { return new Date(Date.now() + 9 * 3600e3); }
 function today() { return jstNow().toISOString().slice(0, 10); }
 function addDays(ymd, n) { const d = new Date(ymd + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
 function weekday(ymd) { return WEEK[new Date(ymd + 'T00:00:00Z').getUTCDay()]; }
+// データベースの時刻(SQLite の 'YYYY-MM-DD HH:MM:SS' や ISO の Z 付き)は世界標準時。日本時間の日付にして返す。
+// 'YYYY-MM-DDTHH:MM' のように時差のない ISO は、はじめから日本時間なのでそのまま
+function jstDay(ts) {
+  if (!ts) return '';
+  if (ts.length <= 10) return ts;
+  const iso = /^\d{4}-\d\d-\d\d \d/.test(ts) ? ts.replace(' ', 'T') + 'Z' : /([zZ]|[+-]\d\d:?\d\d)$/.test(ts) ? ts : null;
+  const t = iso ? Date.parse(iso) : NaN;
+  return Number.isNaN(t) ? ts.slice(0, 10) : new Date(t + 9 * 3600e3).toISOString().slice(0, 10);
+}
 function md(ymd) { if (!ymd) return ''; const [, m, d] = ymd.slice(0, 10).split('-'); return `${+m}/${+d}`; }
 function when(s) {
   if (!s) return '';
@@ -340,7 +349,7 @@ async function viewFeedback(main) {
   const paint = async () => {
     const rows = await api('list_feature_requests', {});
     $('#fr-list').innerHTML = rows.length ? `<ul class="fos-plainlist">${rows.map((r) => `<li><div>
-        <div class="fos-plainlist__meta"><strong>${esc(r.title)}</strong>${r.area ? `<span class="fos-badge">${esc(r.area)}</span>` : ''}<span class="fos-muted">${esc(r.requested_by ?? '')} · ${md(r.created_at.slice(0, 10))}${r.via === 'line' ? ' · LINE から' : ''}</span></div>
+        <div class="fos-plainlist__meta"><strong>${esc(r.title)}</strong>${r.area ? `<span class="fos-badge">${esc(r.area)}</span>` : ''}<span class="fos-muted">${esc(r.requested_by ?? '')} · ${md(jstDay(r.created_at))}${r.via === 'line' ? ' · LINE から' : ''}</span></div>
         ${r.detail ? `<p class="fos-muted fos-pre">${esc(r.detail)}</p>` : ''}
         ${r.response ? `<p class="fos-fr__resp">返事: ${esc(r.response)}</p>` : ''}</div>
       ${state.isAdmin ? `<div class="fos-btnrow"><select class="fos-select--sm" data-fr="${r.id}" aria-label="状態">${Object.entries(FR_LABEL).map(([k, l]) => `<option value="${k}" ${k === r.status ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="fos-btn fos-btn--ghost fos-btn--sm" data-fr-resp="${r.id}">返事</button></div>` : `<span class="fos-badge">${FR_LABEL[r.status]}</span>`}</li>`).join('')}</ul>`
@@ -451,7 +460,7 @@ async function viewSecurity(main) {
     const list = await (await fetch('/auth/passkey/list', { credentials: 'same-origin' })).json();
     box.innerHTML = `
       <div class="fos-cardhead"><h2 class="fos-h3">パスキー(${list.length})</h2></div>
-      ${list.length ? `<ul class="fos-plainlist">${list.map((p) => `<li><div><strong>${esc(p.name || 'パスキー')}</strong><div class="fos-muted">${p.created_at.slice(0, 10).replace(/-/g, '/')} に登録${p.last_used_at ? ` · ${ago(p.last_used_at.replace(' ', 'T') + 'Z')}に使用` : ''}</div></div>
+      ${list.length ? `<ul class="fos-plainlist">${list.map((p) => `<li><div><strong>${esc(p.name || 'パスキー')}</strong><div class="fos-muted">${jstDay(p.created_at).replace(/-/g, '/')} に登録${p.last_used_at ? ` · ${ago(p.last_used_at.replace(' ', 'T') + 'Z')}に使用` : ''}</div></div>
         <button class="fos-btn fos-btn--ghost" data-del="${esc(p.id)}" type="button">消す</button></li>`).join('')}</ul>` : emptyState('まだ登録した端末はありません')}
       ${passkeySupported() ? `<form class="fos-form fos-form--inline" id="pk-add"><input name="name" maxlength="40" value="${esc(deviceName())}" aria-label="端末の名前"><button class="fos-btn fos-btn--primary">この端末を登録する</button></form>
         <p class="fos-muted">iPhone や Mac で登録したパスキーは、iCloud キーチェーンで同じ Apple ID のほかの端末でも使えます。家族の端末は、それぞれの人がログインして登録してください。</p>`
@@ -690,7 +699,7 @@ async function viewInsight(main, id) {
     <article class="fos-insightpage">
       <p class="fos-eyebrow"><a href="#/dept/${x.dept_key}">${esc(x.department)}</a> › 提案</p>
       ${x.photos?.length ? '' : insightImg(x.id, 'fos-insightpage__img')}
-      <div class="fos-insight__meta"><span class="fos-badge">${KIND_LABEL[x.kind] ?? '提案'}</span>${x.routine ? `<span>${esc(x.routine)}</span>` : ''}<span>${md(x.created_at.slice(0, 10))}</span>${x.saved_at ? `<span>${esc(x.saved_by ?? '')}が残した</span>` : ''}</div>
+      <div class="fos-insight__meta"><span class="fos-badge">${KIND_LABEL[x.kind] ?? '提案'}</span>${x.routine ? `<span>${esc(x.routine)}</span>` : ''}<span>${md(jstDay(x.created_at))}</span>${x.saved_at ? `<span>${esc(x.saved_by ?? '')}が残した</span>` : ''}</div>
       <h1 class="fos-h1 fos-insightpage__title">${esc(x.title)}</h1>
       ${x.status === 'archived' ? `<div class="fos-notice">「いらない」にした提案です。${x.can_dismiss ? '<button class="fos-linkbtn" data-ia="restore" data-ia-id="' + x.id + '">戻す</button>' : ''}</div>` : ''}
       <p class="fos-insightpage__lead">${esc(x.summary)}</p>
@@ -744,7 +753,7 @@ function insightCardCompact(x) {
     <a class="fos-icompact__link" href="#/insights/${x.id}">
       ${insightImg(x.id, 'fos-icompact__thumb')}
       <div class="fos-icompact__text">
-        <div class="fos-insight__meta"><span class="fos-badge">${KIND_LABEL[x.kind] ?? '提案'}</span><span>${md(x.created_at.slice(0, 10))}</span>${x.comments ? `<span>${svg('M5 5.5h14v10H10l-4 3.5v-3.5H5z')}${x.comments}</span>` : ''}</div>
+        <div class="fos-insight__meta"><span class="fos-badge">${KIND_LABEL[x.kind] ?? '提案'}</span><span>${md(jstDay(x.created_at))}</span>${x.comments ? `<span>${svg('M5 5.5h14v10H10l-4 3.5v-3.5H5z')}${x.comments}</span>` : ''}</div>
         <h3 class="fos-icompact__title">${esc(x.title)}</h3>
         <p class="fos-icompact__sub">${sub}</p>
       </div>
@@ -760,7 +769,7 @@ function insightCard(x) {
   const links = Array.isArray(x.links) ? x.links : [];
   return `<article class="fos-insight" data-ia-card>
     <a href="#/insights/${x.id}" class="fos-insight__imglink">${insightImg(x.id, 'fos-insight__img')}</a>
-    <div class="fos-insight__meta"><span class="fos-badge">${KIND_LABEL[x.kind] ?? '提案'}</span>${x.routine ? `<span>${esc(x.routine)}</span>` : ''}<span>${md(x.created_at.slice(0, 10))}</span>${cmtBadge(x.comments, x.id)}</div>
+    <div class="fos-insight__meta"><span class="fos-badge">${KIND_LABEL[x.kind] ?? '提案'}</span>${x.routine ? `<span>${esc(x.routine)}</span>` : ''}<span>${md(jstDay(x.created_at))}</span>${cmtBadge(x.comments, x.id)}</div>
     <h3 class="fos-insight__title"><a href="#/insights/${x.id}">${esc(x.title)}</a></h3>
     ${x.format === 'menu' && x.data?.days ? menuStrip(x) : `<p class="fos-insight__summary">${esc(x.summary)}</p>`}
     ${iaBar(x.id, iaState(x))}
@@ -1752,7 +1761,7 @@ function eventList(events) {
 // 右の列の提案: 題をひらくと要点と出典が出る
 function sideInsight(x) {
   const links = Array.isArray(x.links) ? x.links : [];
-  return `<details class="fos-sidedetail" data-ia-card>${insightImg(x.id, 'fos-sidedetail__img')}<summary><span class="fos-sidedetail__meta">${md(x.created_at.slice(0, 10))}${x.routine ? ` · ${esc(x.routine)}` : ''}</span><span class="fos-sidedetail__title">${esc(x.title)}</span></summary>
+  return `<details class="fos-sidedetail" data-ia-card>${insightImg(x.id, 'fos-sidedetail__img')}<summary><span class="fos-sidedetail__meta">${md(jstDay(x.created_at))}${x.routine ? ` · ${esc(x.routine)}` : ''}</span><span class="fos-sidedetail__title">${esc(x.title)}</span></summary>
     <p>${esc(x.summary)}</p>
     ${links.length ? `<ul class="fos-insight__links">${links.map((l) => `<li><a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.title || l.url)}</a></li>`).join('')}</ul>` : ''}
     <a class="fos-link" href="#/insights/${x.id}">くわしく見る</a>${iaBar(x.id, iaState(x))}</details>`;
@@ -1851,11 +1860,11 @@ async function viewDept(main, d) {
     const empty = emptyState('まだ提案はありません。ルーティンが回ると、ここに並びます');
     // 残したもの(流れても消えない)は、提案の上にまとめる
     const savedBlock = saved.length ? `<section class="fos-card fos-card--pad fos-savedlist"><div class="fos-cardhead"><h2 class="fos-h3">残したもの <span class="fos-muted">${saved.length}</span></h2></div>
-      <ul class="fos-plainlist">${saved.map((x) => `<li><a href="#/insights/${x.id}"><strong>${esc(x.title)}</strong></a><span class="fos-muted">${md(x.created_at.slice(0, 10))}</span></li>`).join('')}</ul></section>` : '';
+      <ul class="fos-plainlist">${saved.map((x) => `<li><a href="#/insights/${x.id}"><strong>${esc(x.title)}</strong></a><span class="fos-muted">${md(jstDay(x.created_at))}</span></li>`).join('')}</ul></section>` : '';
     insights = insights.filter((x) => !x.saved_at);
     if (!inSide('insights') && !L.main.includes('insights')) {
       // 上の段: 提案を横に送るカードで並べる。残したものは小さく下に
-      const savedRow = saved.length ? `<details class="fos-sidemore fos-sidemore--wide fos-savedrow"><summary>残したもの ${saved.length}件</summary><ul class="fos-plainlist">${saved.map((x) => `<li><a href="#/insights/${x.id}"><strong>${esc(x.title)}</strong></a><span class="fos-muted">${md(x.created_at.slice(0, 10))}</span></li>`).join('')}</ul></details>` : '';
+      const savedRow = saved.length ? `<details class="fos-sidemore fos-sidemore--wide fos-savedrow"><summary>残したもの ${saved.length}件</summary><ul class="fos-plainlist">${saved.map((x) => `<li><a href="#/insights/${x.id}"><strong>${esc(x.title)}</strong></a><span class="fos-muted">${md(jstDay(x.created_at))}</span></li>`).join('')}</ul></details>` : '';
       box('insights').innerHTML = `${sec('提案', INSIGHT_NOTE)}${insights.length ? `<div class="fos-insightrow">${insights.map(insightCardCompact).join('')}</div>` : `<p class="fos-muted fos-insightrow__empty">まだ提案はありません。ルーティンが回ると、ここに並びます</p>`}${savedRow}`;
       return;
     }
@@ -4481,7 +4490,7 @@ async function paintAgent(box) {
   const a = await apiJSON('GET', '/api/agent');
   const t = a.target;
   const reload = () => paintAgent(box);
-  const sentLabel = (r) => (r.sent_at ? `${md(r.sent_at.slice(0, 10))} に送りました` : 'まだ送っていません');
+  const sentLabel = (r) => (r.sent_at ? `${md(jstDay(r.sent_at))} に送りました` : 'まだ送っていません');
   box.innerHTML = `
     <section class="fos-card fos-card--pad">
       <h2 class="fos-h3">頼み先</h2>
@@ -5061,7 +5070,7 @@ async function openPoppinsSheet(after) {
     const a = p.account;
     const state = !p.key_ready ? '<div class="fos-notice fos-notice--error">暗号の鍵(CREDENTIALS_KEY)がまだないので、入れられません。管理者が Cloudflare に入れると使えます</div>'
       : a?.login_error ? `<div class="fos-notice fos-notice--error">ログインできませんでした(${esc(a.login_error)})。パスワードを変えたときは、入れ直してください。入れ直すと、届いていたメモリーを読み直します</div>`
-      : a ? `<p class="fos-muted">${esc(a.updated_by ?? '')}さんが ${md(a.updated_at.slice(0, 10))} に入れました${a.last_ok_at ? `。最後にログインできたのは ${md(a.last_ok_at.slice(0, 10))}` : ''}</p>` : '';
+      : a ? `<p class="fos-muted">${esc(a.updated_by ?? '')}さんが ${md(jstDay(a.updated_at))} に入れました${a.last_ok_at ? `。最後にログインできたのは ${md(jstDay(a.last_ok_at))}` : ''}</p>` : '';
     const rows = p.memories.map((x) => { const [label, tone] = NURSERY_STATUS[x.status] ?? [x.status, 'pending']; return `<li>${x.day ? md(x.day) : '日付不明'}${x.child ? ` ${esc(x.child)}` : ''} <span class="fos-badge fos-badge--${tone}">${label}</span>${x.error && x.status !== 'saved' ? ` <span class="fos-muted">${esc(x.error)}</span>` : ''}</li>`; }).join('');
     dlg.innerHTML = `
       <div class="fos-cardhead"><h2 class="fos-h3">ポピンズ</h2><button class="fos-iconbtn" type="button" data-close aria-label="閉じる">${svg('M6 6l12 12M18 6 6 18')}</button></div>
