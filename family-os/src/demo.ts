@@ -71,11 +71,16 @@ function prefixed(b: R2Bucket, p: string): R2Bucket {
   return w as R2Bucket;
 }
 
+let resetting: Promise<unknown> | null = null;
 // デモの「自分」= デモの家族の管理者。表の形が本物と違えば先に作り直す
 export async function demoMember(env: Env, asId: number | null = null): Promise<Member> {
   const print = await schemaPrint(env);
   const cur = await env.DEMO_DB!.prepare(`SELECT value FROM settings WHERE key = 'demo_schema'`).first<{ value: string }>().catch(() => null);
-  if (cur?.value !== print) await resetDemo(env, print);
+  if (cur?.value !== print) {
+    // 画面は API を同時にいくつも呼ぶので、作り直しは1回だけにする(同じ Worker の中で、終わるまで待たせる)
+    resetting ??= resetDemo(env, print).finally(() => { resetting = null; });
+    await resetting;
+  }
   if (asId) {
     const who = await env.DEMO_DB!.prepare(`SELECT * FROM members WHERE id = ? AND status = 'active'`).bind(asId).first<Member>();
     if (who) return who;
@@ -137,7 +142,7 @@ export async function resetDemo(env: Env, print?: string): Promise<{ ok: true; t
   await demo.exec(schema.map((r) => oneLine(r.sql) + ';').join('\n'));
 
   // 3. ダミーデータを入れる。部門は家族のデータではなく仕組みの一部なので、本物からそのまま写す
-  const photos = demoPhotoFiles();
+  const photos = await demoPhotoFiles();
   const depts: string[] = [];
   ins(depts, 'departments', (await env.DB.prepare(`SELECT * FROM departments`).all<Record<string, V>>()).results);
   await demo.exec([...depts, ...seedSql(photos.map((p) => p.meta))].join('\n'));
@@ -151,14 +156,14 @@ export async function resetDemo(env: Env, print?: string): Promise<{ ok: true; t
     if (keys.length) await bucket.delete(keys);
     more = l.truncated; cursor = l.truncated ? l.cursor : undefined;
   }
-  for (const p of photos) await bucket.put(p.meta.key, p.svg, { httpMetadata: { contentType: 'image/svg+xml' } });
+  for (const p of photos) await bucket.put(p.meta.key, p.png, { httpMetadata: { contentType: 'image/png' } });
 
   return { ok: true, tables: schema.filter((r) => r.type === 'table').length };
 }
 
 // ───────── ダミーデータ ─────────
 // データの中身を変えたら SEED_VERSION を上げる(次に開いたときに作り直される)
-const SEED_VERSION = 4;
+const SEED_VERSION = 7;
 
 type V = string | number | boolean | null | undefined;
 function lit(v: V): string {
@@ -182,30 +187,75 @@ function rng(seed: number) {
 
 interface PhotoMeta { id: number; album_id: number; key: string; caption: string; taken_at: string; size: number; by: number }
 
-function demoPhotoFiles(): { meta: PhotoMeta; svg: string }[] {
+// 1年前の同じ日(2/29 は 2/28)。「1年前の今日」と思い出に出す
+function lastYearDay(T: string): string {
+  const md = T.slice(5) === '02-29' ? '02-28' : T.slice(5);
+  return `${Number(T.slice(0, 4)) - 1}-${md}`;
+}
+
+// デモの写真は PNG で作る(写真の配信は、SVG などの写真でない形式をダウンロードにするため。src/album.ts)。
+// 斜めのグラデーションに、白い丸を2つ重ねただけの絵
+async function demoPhotoFiles(): Promise<{ meta: PhotoMeta; png: Uint8Array }[]> {
   const T = todayJST();
   const albums: { id: number; date: string; by: number; shots: [string, string, string][] }[] = [
     { id: 1, date: addDays(T, -12), by: 2, shots: [['公園のどんぐり', '#f4a259', '#bc4b51'], ['ブランコ', '#8cb369', '#5b8e7d'], ['お弁当', '#f4e285', '#f4a259'], ['帰り道の夕焼け', '#f28482', '#84a59d']] },
     { id: 2, date: addDays(T, -40), by: 1, shots: [['海が見えた', '#48cae4', '#0077b6'], ['砂のお城', '#ffd6a5', '#e9c46a'], ['旅館のごはん', '#e76f51', '#f4a261'], ['みんなで記念写真', '#90e0ef', '#00b4d8']] },
     { id: 3, date: addDays(T, -75), by: 2, shots: [['はじめてのつかまり立ち', '#cdb4db', '#a2d2ff'], ['離乳食デビュー', '#ffc8dd', '#bde0fe'], ['お姉ちゃんと', '#ffafcc', '#cdb4db']] },
+    { id: 4, date: lastYearDay(T), by: 2, shots: [['はじめての雪', '#bde0fe', '#a2d2ff'], ['陽菜と雪だるま', '#caf0f8', '#90e0ef'], ['あったかいココア', '#ddb892', '#b08968']] },
   ];
-  const out: { meta: PhotoMeta; svg: string }[] = [];
+  const out: { meta: PhotoMeta; png: Uint8Array }[] = [];
   let id = 1;
   for (const a of albums) {
-    a.shots.forEach(([caption, c1, c2], i) => {
-      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900">
-<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient></defs>
-<rect width="1200" height="900" fill="url(#g)"/>
-<circle cx="${300 + i * 170}" cy="${300 + (i % 2) * 120}" r="${150 + i * 20}" fill="#fff" fill-opacity="0.18"/>
-<circle cx="${900 - i * 90}" cy="620" r="220" fill="#fff" fill-opacity="0.12"/>
-<text x="600" y="470" font-family="sans-serif" font-size="64" font-weight="700" fill="#fff" text-anchor="middle">${caption}</text>
-<text x="600" y="545" font-family="sans-serif" font-size="30" fill="#fff" fill-opacity="0.85" text-anchor="middle">デモ用の写真</text>
-</svg>`;
-      out.push({ meta: { id, album_id: a.id, key: `albums/${a.id}/${id}/original.svg`, caption, taken_at: `${a.date}T${String(10 + i).padStart(2, '0')}:30:00`, size: svg.length, by: a.by }, svg });
+    for (const [i, [caption, c1, c2]] of a.shots.entries()) {
+      const png = await gradientPng(PHOTO_W, PHOTO_H, c1, c2, [
+        [150 + i * 85, 150 + (i % 2) * 60, 75 + i * 10, 0.18],
+        [450 - i * 45, 310, 110, 0.12],
+      ]);
+      out.push({ meta: { id, album_id: a.id, key: `albums/${a.id}/${id}/original.png`, caption, taken_at: `${a.date}T${String(10 + i).padStart(2, '0')}:30:00`, size: png.length, by: a.by }, png });
       id++;
-    });
+    }
   }
   return out;
+}
+
+const PHOTO_W = 600, PHOTO_H = 450;
+// 小さな PNG の書き出し(色は RGB、圧縮は CompressionStream の deflate = zlib 形式)
+async function gradientPng(w: number, h: number, c1: string, c2: string, circles: [number, number, number, number][]): Promise<Uint8Array> {
+  const rgb = (c: string) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+  const [a, b] = [rgb(c1), rgb(c2)];
+  const raw = new Uint8Array((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) {
+    const row = y * (w * 3 + 1);
+    for (let x = 0; x < w; x++) {
+      const t = (x / w + y / h) / 2;
+      let px = [0, 1, 2].map((k) => a[k] + (b[k] - a[k]) * t);
+      for (const [cx, cy, r, op] of circles) if ((x - cx) ** 2 + (y - cy) ** 2 <= r * r) px = px.map((v) => v + (255 - v) * op);
+      raw.set(px.map(Math.round), row + 1 + x * 3);
+    }
+  }
+  const idat = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
+  const ihdr = new Uint8Array(13);
+  new DataView(ihdr.buffer).setUint32(0, w); new DataView(ihdr.buffer).setUint32(4, h);
+  ihdr.set([8, 2, 0, 0, 0], 8);
+  const parts = [new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', idat), chunk('IEND', new Uint8Array(0))];
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0; for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
+function chunk(type: string, data: Uint8Array): Uint8Array {
+  const c = new Uint8Array(12 + data.length);
+  const v = new DataView(c.buffer);
+  v.setUint32(0, data.length);
+  c.set([...type].map((ch) => ch.charCodeAt(0)), 4);
+  c.set(data, 8);
+  v.setUint32(8 + data.length, crc32(c.subarray(4, 8 + data.length)));
+  return c;
+}
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+function crc32(b: Uint8Array): number {
+  let c = 0xffffffff;
+  for (const x of b) c = CRC_TABLE[(c ^ x) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
 }
 
 function seedSql(photos: PhotoMeta[]): string[] {
@@ -219,6 +269,7 @@ function seedSql(photos: PhotoMeta[]): string[] {
   const r = rng(20261125);
   const out: string[] = [];
 
+  const jpDate = (x: string) => `${Number(x.slice(5, 7))}月${Number(x.slice(8, 10))}日`;
   // 家族: 1 健太(管理者) 2 美咲(親) 3 陽菜(小2) 4 湊(赤ちゃん)
   const KENTA = 1, MISAKI = 2, HINA = 3, MINATO = 4;
   const minatoBirth = yearsAgo(0, 10, 3);
@@ -336,11 +387,14 @@ function seedSql(photos: PhotoMeta[]): string[] {
   ins(out, 'routines', [
     { id: 1, department_id: 'finance', title: '月末の家計の振り返り', instructions: '今月の支出を分類ごとにまとめ、予算との差と来月の注意点を3つ挙げる', cadence: 'monthly', next_run_on: d(6), audience: 'parents', created_by: KENTA },
     { id: 2, department_id: 'leisure', title: '週末のおでかけ候補', instructions: '近くの子ども向けイベントと天気を調べ、週末のおでかけ候補を3つ出す', cadence: 'weekly', next_run_on: d(2), audience: 'all', created_by: KENTA },
+    { id: 4, department_id: 'leisure', title: '思い出', instructions: '半年前・1年前…の同じ日の写真・育児日記・予定を get_memories で集め、写真を付けて短い思い出にする。なければ見送る', cadence: 'daily', next_run_on: d(1), audience: 'all', created_by: KENTA, created_at: ts(-2) },
+    { id: 5, department_id: 'management', title: 'LINE からの提案', instructions: '1週間の家族の LINE の会話と写真を読み返し、やりかけの話・買い忘れ・決まっていない予定から提案を1〜3つ出す', cadence: 'weekly', next_run_on: d(4), audience: 'parents', created_by: KENTA, created_at: ts(-2) },
     { id: 3, department_id: 'health', title: '花粉と感染症の流行', instructions: '住まいの地域の花粉・感染症の流行を調べ、家族に関係するものがあれば知らせる。いつもと変わらなければ見送る', cadence: 'daily', next_run_on: d(0), audience: 'all', created_by: KENTA, created_at: ts(-45) },
   ]);
   ins(out, 'insights', [
     { department_id: 'leisure', routine_id: 2, kind: 'proposal', title: '今週末のおでかけ候補', summary: '土曜は晴れ。中央公園の紅葉まつり、科学館のプラネタリウム、市民プールの3つ', body: '## 候補\n1. **中央公園 紅葉まつり**(土・日 10時〜)屋台あり\n2. **科学館 プラネタリウム** 子ども向けの回は11時と14時\n3. **市民プール** 温水。陽菜の練習にも', audience: 'all', created_at: ts(-1, '07:00') },
     { department_id: 'finance', routine_id: 1, kind: 'report', title: '先月の家計の振り返り', summary: '食費が予算より1.2万円多め。外食が3回増えたのが主な理由', body: '- 食費: 9.2万円(予算 8万円)\n- 日用品: 1.4万円(予算どおり)\n- 来月はふるさと納税の残りに注意', audience: 'parents', created_at: ts(-24, '07:00') },
+    { department_id: 'leisure', routine_id: 4, kind: 'report', title: '1年前の今日は、はじめての雪', summary: '陽菜と雪だるまを作った日。湊はまだ生まれる前でした', body: '去年の今日は、この冬はじめての雪。陽菜は7歳で、手袋のまま雪だるまを作っていました。帰ってからのココアの写真も残っています。', photo_ids: '[13,12,14]', audience: 'all', created_at: ts(0, '07:00') },
     { department_id: 'health', kind: 'reminder', title: '湊の予防接種、MR が近づいています', summary: '1歳になったらすぐ受けられます。小児科の予約は2週間前が目安', audience: 'all', created_at: ts(-3, '07:00') },
   ]);
   // ルーティンの実行ログ(稼働レポートに出る)。頼んだ時刻(ISO・UTC)は日本時間の n 日後の hm から作る
@@ -369,6 +423,7 @@ function seedSql(photos: PhotoMeta[]): string[] {
   ins(out, 'insight_comments', [
     { insight_id: 1, member_id: MISAKI, body: '紅葉まつり、土曜の午前に行きたい!', created_at: ts(-1, '08:15') },
     { insight_id: 1, member_id: KENTA, body: 'いいね。雨ならプラネタリウムにしよう', created_at: ts(-1, '08:40') },
+    { insight_id: 3, member_id: MISAKI, body: 'また雪が降ったら、@陽菜 と同じ場所で撮りたいね', created_at: ts(0, '07:20') },
   ]);
 
   // 書類
@@ -394,6 +449,13 @@ function seedSql(photos: PhotoMeta[]): string[] {
     { id: 3, message_id: 'demo-3@example.com', from_address: 'school@daini-sho.example.jp', from_name: '第二小学校', to_address: 'family@example.com', subject: '学級だより 12月号', body_text: '12月の行事予定をお知らせします。個人面談の日程にご注意ください。', snippet: '12月の行事予定をお知らせします。個人面談の日程に…', department_id: 'learning', service: '小学校', needs_action: 1, due_hint: d(7), task_id: null, status: 'new', received_at: ts(-3, '16:40') },
     { id: 4, message_id: 'demo-4@example.com', from_address: 'info@denki.example.jp', from_name: 'あおぞら電力', to_address: 'family@example.com', subject: '電気ご使用量のお知らせ', body_text: '今月のご使用量 312kWh、請求予定額 9,870円', snippet: '今月のご使用量 312kWh、請求予定額 9,870円', department_id: 'finance', service: 'あおぞら電力', needs_action: 0, status: 'done', received_at: ts(-8, '09:00') },
     { id: 5, message_id: 'demo-5@example.com', from_address: 'booking@travel.example.jp', from_name: 'たびの窓口', to_address: 'family@example.com', subject: 'ご予約確認: 伊豆 海辺の宿 2泊', body_text: 'ご予約ありがとうございます。チェックイン 15:00〜', snippet: 'ご予約ありがとうございます。チェックイン 15:00〜', department_id: 'leisure', service: 'たびの窓口', needs_action: 0, status: 'archived', received_at: ts(-50, '13:20') },
+  ]);
+  ins(out, 'mails', [
+    { id: 6, message_id: 'demo-6@example.com', from_address: 'info@suido.example.jp', from_name: 'みどり市 水道局', to_address: 'family@example.com', subject: '12月分 水道料金のお知らせ', body_text: '佐藤 健太 様\n\n12月分の水道料金は 4,320円 です。\nお支払い期限は ' + jpDate(d(22)) + ' です。\n\nみどり市 水道局', snippet: '12月分の水道料金は 4,320円 です。お支払い期限は…', department_id: 'finance', service: '水道局', needs_action: 1, due_hint: d(22), status: 'new', received_at: ts(0, '09:30') },
+  ]);
+  ins(out, 'feed_comments', [
+    { item_type: 'mail_received', item_id: 6, member_id: KENTA, body: '今月は口座振替じゃなくて振込で払う。給料日のあとにする', created_at: ts(0, '12:05') },
+    { item_type: 'mail_received', item_id: 6, member_id: KENTA, author: '家庭秘書', body: '承知しました。期限は **' + d(22).slice(5).replace('-', '/') + '** なので、その前の週にリマインドを入れておきましょうか?\n- 金額はメールのとおり 4,320円です', created_at: ts(0, '12:06') },
   ]);
   ins(out, 'mail_rules', [
     { match: 'hoikuen.example.jp', department_id: 'learning', service: '保育園' },
@@ -599,14 +661,15 @@ function seedSql(photos: PhotoMeta[]): string[] {
     { id: 1, title: '中央公園でピクニック', description: 'どんぐりをたくさん拾った', event_date: d(-12), created_by: MISAKI, created_at: ts(-12, '20:00'), updated_at: ts(-12, '20:00') },
     { id: 2, title: '伊豆旅行', description: '家族4人ではじめての旅行', event_date: d(-40), created_by: KENTA, created_at: ts(-38, '21:00'), updated_at: ts(-38, '21:00') },
     { id: 3, title: '湊の成長', event_date: d(-75), created_by: MISAKI, created_at: ts(-75, '19:00'), updated_at: ts(-75, '19:00') },
+    { id: 4, title: '去年のはじめての雪', event_date: lastYearDay(T), created_by: MISAKI, created_at: ts(-365, '20:00'), updated_at: ts(-365, '20:00') },
   ]);
   ins(out, 'photos', photos.map((p) => ({
-    id: p.id, album_id: p.album_id, r2_key: p.key, kind: 'image', content_type: 'image/svg+xml', size: p.size, width: 1200, height: 900,
-    file_name: `demo-${p.id}.svg`, caption: p.caption, taken_at: p.taken_at, status: 'ready', uploaded_by: p.by, created_at: ts(-12 - (p.album_id - 1) * 30, '20:00'),
+    id: p.id, album_id: p.album_id, r2_key: p.key, thumb_key: p.key, kind: 'image', content_type: 'image/png', size: p.size, width: PHOTO_W, height: PHOTO_H,
+    file_name: `demo-${p.id}.png`, caption: p.caption, taken_at: p.taken_at, status: 'ready', uploaded_by: p.by, created_at: ts(p.album_id === 4 ? -365 : -12 - (p.album_id - 1) * 30, '20:00'),
   })));
   ins(out, 'photo_likes', [
     { photo_id: 1, member_id: KENTA, created_at: ts(-11, '07:30') }, { photo_id: 1, member_id: HINA, created_at: ts(-11, '18:00') },
-    { photo_id: 5, member_id: MISAKI, created_at: ts(-37, '08:00') }, { photo_id: 8, member_id: MISAKI, created_at: ts(-37, '08:01') },
+    { photo_id: 5, member_id: MISAKI, created_at: ts(-37, '08:00') }, { photo_id: 13, member_id: KENTA, created_at: ts(-364, '08:00') }, { photo_id: 8, member_id: MISAKI, created_at: ts(-37, '08:01') },
   ]);
   ins(out, 'photo_comments', [
     { photo_id: 1, member_id: HINA, body: 'いちばん大きいどんぐり!', created_at: ts(-11, '18:02') },
@@ -621,6 +684,23 @@ function seedSql(photos: PhotoMeta[]): string[] {
     { title: '冬のスキー旅行', destination: '長野県', start_on: d(60), end_on: d(62), status: 'planned', budget: 150_000, members: '家族4人', notes: '湊はキッズルームのある宿で', created_by: KENTA },
     { title: '沖縄', destination: '沖縄県', status: 'idea', notes: 'ゴールデンウィークの候補', created_by: HINA },
   ]);
+
+  // 家族の LINE グループの会話(家族OSに残したもの)。写真はアルバムに入れた写真と同じものを指す
+  const L = (n: number, hm: string) => `${d(n)}T${hm}:00`;
+  const lineRows: Record<string, V>[] = [
+    { member_id: MISAKI, type: 'text', text: '週末、雨みたいだね。陽菜とどこ行こう', sent_at: L(-1, '19:02') },
+    { member_id: KENTA, type: 'text', text: '科学館のプラネタリウムは?湊もお昼寝できそう', sent_at: L(-1, '19:05') },
+    { member_id: MISAKI, type: 'sticker', text: 'OK', meta: '{"keywords":["OK"]}', sent_at: L(-1, '19:06') },
+    { sender_name: 'おばあちゃん', type: 'text', text: 'お歳暮、今年も同じみかんでいいかしら', sent_at: L(-1, '20:30') },
+    { member_id: MISAKI, type: 'image', file_name: 'line-1.png', content_type: 'image/png', size: 2000, r2_key: 'albums/1/1/original.png', media_status: 'ready', photo_id: 1, sent_at: L(0, '07:40') },
+    { member_id: MISAKI, type: 'text', text: 'どんぐりの写真、アルバムに入れといた', sent_at: L(0, '07:41') },
+    { member_id: MISAKI, type: 'text', text: '陽菜の部屋に置く絵本棚、どれがいい?', sent_at: L(0, '12:30') },
+    { member_id: KENTA, type: 'text', text: '低いほうがいいかな。陽菜が自分で出し入れできるし', quoted: 7, sent_at: L(0, '12:42') },
+    { member_id: KENTA, type: 'text', text: '帰りに牛乳と食パン買っていくね', sent_at: L(0, '17:50') },
+  ];
+  ins(out, 'line_messages', lineRows.map(({ quoted, ...m }, i) => ({
+    id: i + 1, line_message_id: `demo-line-${i + 1}`, chat_id: 'Cdemo', ...(quoted ? { quoted_id: `demo-line-${quoted}` } : {}), ...m,
+  })));
 
   // 改善リクエスト
   ins(out, 'feature_requests', [
