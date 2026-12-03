@@ -1,6 +1,6 @@
 import type { Env, ToolSpec } from './types';
 import { type Handler, requireParent, S, DATE, ageLabel } from './toolkit';
-import { todayJST } from './time';
+import { dayAfter, todayJST } from './time';
 
 // 思い出: 「半年前の今日」「1年前の今日」… にアルバムに撮った写真と、その日の育児日記・予定を集める。
 // ルーティン(家庭秘書)が読んで、思い出の投稿にする。写真は complete_routine の photo_ids でカードに出せる
@@ -18,7 +18,7 @@ function monthsBefore(day: string, n: number): string {
 type Moment = { label: string; date: string };
 // 見る日: 半年前と、1年前・2年前…(写真がある一番古い年まで)
 async function moments(env: Env, today: string): Promise<Moment[]> {
-  const oldest = (await env.DB.prepare(`SELECT min(substr(taken_at, 1, 4)) AS y FROM photos WHERE status = 'ready' AND taken_at IS NOT NULL`).first<{ y: string | null }>())?.y;
+  const oldest = (await env.DB.prepare(`SELECT substr(taken_at, 1, 4) AS y FROM photos WHERE status = 'ready' AND taken_at IS NOT NULL ORDER BY taken_at LIMIT 1`).first<{ y: string | null }>())?.y;
   const out: Moment[] = [{ label: '半年前', date: monthsBefore(today, 6) }];
   const years = oldest ? Math.min(Number(today.slice(0, 4)) - Number(oldest), 30) : 0;
   for (let n = 1; n <= years; n++) out.push({ label: `${n}年前`, date: monthsBefore(today, 12 * n) });
@@ -47,14 +47,14 @@ export const memoryHandlers: Record<string, Handler> = {
           `SELECT p.id, p.album_id, a.title AS album, p.kind, p.taken_at, p.caption, (SELECT name FROM members WHERE id = p.uploaded_by) AS by,
              (SELECT count(*) FROM photo_likes WHERE photo_id = p.id) AS likes, (SELECT count(*) FROM photo_comments WHERE photo_id = p.id) AS comments
            FROM photos p JOIN albums a ON a.id = p.album_id
-           WHERE p.status = 'ready' AND substr(p.taken_at, 1, 10) = ? ORDER BY likes DESC, comments DESC, p.taken_at, p.id LIMIT 12`,
-        ).bind(m.date).all(),
+           WHERE p.status = 'ready' AND p.taken_at >= ? AND p.taken_at < ? ORDER BY likes DESC, comments DESC, p.taken_at, p.id LIMIT 12`,
+        ).bind(m.date, dayAfter(m.date)).all(),
         env.DB.prepare(
           `SELECT m.name AS child, d.body FROM baby_diary d JOIN members m ON m.id = d.member_id WHERE d.day = ? AND d.body IS NOT NULL AND trim(d.body) <> ''`,
         ).bind(m.date).all(),
         env.DB.prepare(
-          `SELECT title, starts_at, location FROM events WHERE substr(starts_at, 1, 10) = ? AND department_id <> 'finance' AND kind IS NULL ORDER BY starts_at LIMIT 10`,
-        ).bind(m.date).all(),
+          `SELECT title, starts_at, location FROM events WHERE starts_at >= ? AND starts_at < ? AND department_id <> 'finance' AND kind IS NULL ORDER BY starts_at LIMIT 10`,
+        ).bind(m.date, dayAfter(m.date)).all(),
       ]);
       if (!photos.results.length && !diary.results.length && !events.results.length) continue;
       out.push({

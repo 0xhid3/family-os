@@ -1,6 +1,7 @@
 import { deleteDocumentFiles } from './doc-files';
 import type { Env, Member, ToolSpec } from './types';
-import { addDays, describeNow, nextDue, nextRoutineRun, nowJST, todayJST } from './time';
+import { addDays, dayAfter, describeNow, nextDue, nextRoutineRun, nowJST, todayJST } from './time';
+import { likeContains } from './like';
 import { appOrigin, createLoginLink } from './web';
 import { brandInfo } from './brand';
 import { deptToolSpecs, deptHandlers } from './dept-tools';
@@ -784,8 +785,8 @@ const handlers: Record<string, Handler> = {
     const to = a.to ?? addDays(from, 14);
     const dept = resolveDept(a.department, false);
     guardFinance(ctx, dept);
-    const where = ['substr(e.starts_at, 1, 10) BETWEEN ? AND ?'];
-    const binds: unknown[] = [from, to];
+    const where = ['e.starts_at >= ? AND e.starts_at < ?'];
+    const binds: unknown[] = [from, dayAfter(to)];
     if (dept) { where.push('e.department_id = ?'); binds.push(dept); }
     if (!isParent(ctx)) where.push(`e.department_id <> 'finance'`);
     const rows = (await ctx.env.DB.prepare(
@@ -973,7 +974,7 @@ const handlers: Record<string, Handler> = {
     guardFinance(ctx, dept);
     if (dept) { where.push('r.department_id = ?'); binds.push(dept); }
     if (a.kind) { where.push('r.kind = ?'); binds.push(a.kind); }
-    if (a.query) { where.push('(r.title LIKE ? OR r.body LIKE ?)'); binds.push(`%${a.query}%`, `%${a.query}%`); }
+    if (a.query) { where.push('(r.title LIKE ? OR r.body LIKE ?)'); const q = likeContains(String(a.query)); binds.push(q, q); }
     if (!isParent(ctx)) where.push(`(r.department_id IS NULL OR r.department_id <> 'finance')`);
     return (await ctx.env.DB.prepare(
       `SELECT r.id, r.kind, r.title, r.body, d.name AS department FROM rules r LEFT JOIN departments d ON d.id = r.department_id

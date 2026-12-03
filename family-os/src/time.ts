@@ -29,6 +29,13 @@ export function addDays(date: string, days: number): string {
   return ymd(d);
 }
 
+// 次の日。日付で引くときは substr(col, 1, 10) = ? ではなく「col >= その日 AND col < 次の日」にする(索引が効く)。
+// starts_at('YYYY-MM-DD' か 'YYYY-MM-DDTHH:MM')・taken_at のように、日付で始まる列ならどれでも同じ当たり方になる
+export function dayAfter(date: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) throw new Error(`日付は YYYY-MM-DD で指定してください(${date})`);
+  return addDays(date, 1);
+}
+
 // n か月後の同じ日。その月にない日(31日・2月29日など)はその月の末日にし、月末の日付は月末のまま進める
 // (1/31 → 2/28 → 3/31。11/30 → 12/31)
 function addMonthsKeepEnd(d: Date, n: number): Date {

@@ -1,5 +1,5 @@
 import type { Env, Member } from './types';
-import { addDays, todayJST, weekdayOf } from './time';
+import { addDays, dayAfter, todayJST, weekdayOf } from './time';
 import * as line from './line';
 import { brandInfo } from './brand';
 import { deptHandlers } from './dept-tools';
@@ -158,8 +158,8 @@ export async function buildBrief(env: Env, today: string, viewer: Member | null)
     for (const r of requests) notes.push({ label: `承認待ちの申請 · ${r.name}`, text: r.title + (r.amount && viewer ? `(${yen(r.amount)})` : '') });
     // 担当が決まっていない送り・お迎え(この先1週間)
     const runs = (await env.DB.prepare(
-      `SELECT title, starts_at FROM events WHERE kind IN ('dropoff', 'pickup') AND driver_id IS NULL AND substr(starts_at, 1, 10) BETWEEN ? AND ? ORDER BY starts_at LIMIT 10`,
-    ).bind(today, weekEnd).all<{ title: string; starts_at: string }>()).results;
+      `SELECT title, starts_at FROM events WHERE kind IN ('dropoff', 'pickup') AND driver_id IS NULL AND starts_at >= ? AND starts_at < ? ORDER BY starts_at LIMIT 10`,
+    ).bind(today, dayAfter(weekEnd)).all<{ title: string; starts_at: string }>()).results;
     for (const r of runs) notes.push({ label: `担当が決まっていません · ${ymd(r.starts_at.slice(0, 10))} ${r.starts_at.slice(11, 16).replace(/^0/, '')}`, text: r.title, alert: true });
   }
 
@@ -292,10 +292,10 @@ export async function digestParts(env: Env, m: Member, today: string): Promise<s
 
   const events = (await env.DB.prepare(
     `SELECT title, starts_at, location, driver_id FROM events
-     WHERE substr(starts_at, 1, 10) = ? ${financeFilter}
+     WHERE starts_at >= ? AND starts_at < ? ${financeFilter}
        AND (driver_id = ? OR EXISTS (SELECT 1 FROM json_each(events.participant_ids) WHERE value = ?))
      ORDER BY starts_at`,
-  ).bind(today, m.id, m.id).all<{ title: string; starts_at: string; location: string | null; driver_id: number | null }>()).results;
+  ).bind(today, dayAfter(today), m.id, m.id).all<{ title: string; starts_at: string; location: string | null; driver_id: number | null }>()).results;
   if (events.length) {
     parts.push('【今日の予定】\n' + events.map((e) => {
       const time = e.starts_at.length > 10 ? e.starts_at.slice(11, 16) + ' ' : '';

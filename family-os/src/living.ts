@@ -4,6 +4,7 @@
 //   (献立の機能はやめた。meals の表は残っているが使わない)
 import type { ToolSpec } from './types';
 import { addDays, todayJST } from './time';
+import { likeContains } from './like';
 import { ToolError, type Ctx, type Handler, requireParent, isParent, update, getRow, col, S, str, int, DATE } from './toolkit';
 
 const bool = (d: string) => ({ type: 'boolean', description: d });
@@ -91,7 +92,7 @@ export const livingHandlers: Record<string, Handler> = {
   async list_shopping(ctx, a) {
     const where = [a.include_bought ? `(t.status = 'open' OR (t.status = 'done' AND t.completed_at >= ?))` : `t.status = 'open'`];
     const binds: unknown[] = a.include_bought ? [new Date(Date.now() - 7 * 86400000).toISOString()] : [];
-    if (a.store) { where.push(`t.notes LIKE ?`); binds.push(`%${String(a.store)}%`); }
+    if (a.store) { where.push(`t.notes LIKE ?`); binds.push(likeContains(String(a.store))); }
     return (await ctx.env.DB.prepare(
       `SELECT t.id, t.title AS name, t.notes AS note, CASE t.status WHEN 'done' THEN 'bought' ELSE 'open' END AS status, t.completed_at AS bought_at,
          t.due_date, ${col('t.assignee_id', 'assignee')}, ${col('t.created_by', 'added_by')}, t.created_at
