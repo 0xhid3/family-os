@@ -13,7 +13,7 @@ import { brandInfo, handleBrandApi } from './brand';
 import { handleLineRecoveryApi } from './line-login';
 import { isAdmin } from './toolkit';
 import { notify, vapidKeys } from './notify';
-import { hiddenFeedGroups } from './prefs';
+import { FEED_GROUPS, hiddenFeedGroups } from './prefs';
 import { handleLineApi } from './line-archive';
 import { demoAs, demoAsCookie, demoAvailable, demoCookie, demoEnv, demoFamily, demoMember, demoRequested, resetDemo } from './demo';
 import { atOf, nowAt, toAt } from './time';
@@ -223,7 +223,7 @@ export async function handleApi(req: Request, realEnv: Env, path: string, exec?:
   }
   if (req.method === 'GET' && path === '/api/timeline') {
     const u = new URL(req.url);
-    return Response.json(await timeline(env, me, u.searchParams.get('kind') ?? 'all', toAt(u.searchParams.get('before'))));
+    return Response.json(await timeline(env, me, u.searchParams.get('kind') ?? 'all', u.searchParams.get('before')));
   }
 
   const m = path.match(/^\/api\/tools\/([a-z_]+)$/);
@@ -309,19 +309,20 @@ async function handlePushApi(req: Request, env: Env, me: Member, path: string): 
 // ───────── タイムライン ─────────
 // 各部門で起きたこと(タスクの追加・完了、予定、家族会議、申請、書類、ルール)を新しい順に並べる。
 // 時刻はデータベースのまま(日本時間の RFC 3339。docs/db.md)返す。
+// どの投稿を・どの順に出すかは feed_items(元の表のトリガーが保つ。scripts/schema/feed.mjs)を新しい順に読んで決め、
+// 投稿の中身(題・人の名前・補足)は、その投稿の id で元の表から引く(TIMELINE_PARTS)。
 
 const TIMELINE_PAGE = 30;
 const WHO = (col: string) => `(SELECT name FROM members WHERE id = ${col})`;
 
-// 列: type, id, at, dept, actor, title, d1〜d4(種類ごとの補足), k
-// k は at と同じ値の、並べる・続きから引くための列(at の名前のままだと、外側の WHERE が列の索引を使えないことがあるため、元の列をそのまま出す)
+// 列: type, id, at, dept, actor, title, d1〜d5(種類ごとの補足)
+// 投稿の決まり(どの行が投稿になるか・時刻・部門)は scripts/schema/feed.mjs と同じにする
 const part = (type: string, id: string, at: string, dept: string, actor: string, title: string, d: string[], from: string) =>
   `SELECT ${type} AS type, ${id} AS id, ${at} AS at, ${dept} AS dept, ${actor} AS actor, ${title} AS title,
-     ${d[0] ?? 'NULL'} AS d1, ${d[1] ?? 'NULL'} AS d2, ${d[2] ?? 'NULL'} AS d3, ${d[3] ?? 'NULL'} AS d4, ${d[4] ?? 'NULL'} AS d5,
-     ${at} AS k ${from}`;
+     ${d[0] ?? 'NULL'} AS d1, ${d[1] ?? 'NULL'} AS d2, ${d[2] ?? 'NULL'} AS d3, ${d[3] ?? 'NULL'} AS d4, ${d[4] ?? 'NULL'} AS d5 ${from}`;
 
-// 写真の投稿は、同じアルバム・同じ人・同じ分の写真を1つにまとめるので、まとめる前に読む範囲を分の単位で区切る(timeline の photoWindow)
-const PHOTO_WINDOW = '/*photo-window*/';
+// 写真の投稿の中身を引く写真の id(投稿の id = まとめた中でいちばん新しい写真)を入れる場所
+const PHOTO_KEYS = '/*photo-keys*/';
 
 const TIMELINE_PARTS: Record<string, string[]> = {
   tasks: [
@@ -365,17 +366,18 @@ const TIMELINE_PARTS: Record<string, string[]> = {
     part(`'insight_posted'`, 'i.id', 'i.created_at', 'i.department_id', 'i.author', 'i.title',
       ['i.summary', 'i.kind', '(SELECT title FROM routines WHERE id = i.routine_id)', 'i.audience',
         `(i.saved_at IS NOT NULL) || ',' || coalesce(i.task_id, '') || ',' || coalesce(i.meeting_item_id, '')`], `FROM insights i WHERE i.status = 'active'`),
-    // 提案へのコメント。d4 は提案が誰向けか(子には親向けの提案のコメントを出さない)
-    part(`'insight_commented'`, 'c.id', 'c.created_at', 'i.department_id', `COALESCE(c.author, ${WHO('c.member_id')})`, 'i.title',
-      ['i.id', 'c.body', 'NULL', 'i.audience'], `FROM insight_comments c JOIN insights i ON i.id = c.insight_id WHERE i.status = 'active'`),
+    // 提案へのコメントは、コメントごとの投稿にせず、もとの提案をいちばん新しいコメントの時刻に上げる(feed_items の at。bumped_at で返す)
   ],
   // 写真: 同じアルバムに同じ人が同じ時間(分)に上げたものを1つの投稿にまとめる
   album: [
-    // 写真の表だけでまとめてから(索引だけで読める)、まとめた投稿ごとにアルバムをつなぐ
+    // 投稿の id の写真(k)と同じまとめの写真(p)を、写真の時刻の索引(photos_created_group)で引いてまとめてから、アルバムをつなぐ。
+    // +p.album_id はアルバムの索引を使わせないため(時刻の順に読むと、ids が上げた順に並ぶ)
     part(`'photos_added'`, 'g.last_id', 'g.first_at', 'a.department_id', WHO('g.uploaded_by'), 'a.title',
       ['g.n', 'g.ids', 'a.id'],
       `FROM (SELECT p.album_id, p.uploaded_by, max(p.id) AS last_id, min(p.created_at) AS first_at, count(*) AS n, group_concat(p.id) AS ids
-         FROM photos p WHERE p.status = 'ready' ${PHOTO_WINDOW}
+         FROM photos k CROSS JOIN photos p ON p.created_at >= substr(k.created_at, 1, 16) AND p.created_at < substr(k.created_at, 1, 16) || ':60'
+           AND +p.album_id = k.album_id AND p.uploaded_by IS k.uploaded_by
+         WHERE p.status = 'ready' AND k.id IN (${PHOTO_KEYS})
          GROUP BY p.album_id, p.uploaded_by, substr(p.created_at, 1, 16)) g
        CROSS JOIN albums a ON a.id = g.album_id`),
     part(`'album_created'`, 'a.id', 'a.created_at', 'a.department_id', WHO('a.created_by'), 'a.title',
@@ -399,116 +401,80 @@ const TIMELINE_PARTS: Record<string, string[]> = {
   ],
 };
 
-// 子に見せない投稿(家計の部門・親向けの提案と贈り物・ほかの人の申請)。タイムラインと、コメント・いいね(src/feed.ts)で同じ決まりを使う
-function childWhere(me: Member): { where: string[]; binds: unknown[] } {
-  return {
-    where: [
-      `(dept IS NULL OR dept <> 'finance')`,
-      `(type NOT IN ('insight_posted', 'insight_commented', 'gift_logged') OR d4 <> 'parents')`,
-      // 申請は、子には自分が出したものだけ(d5 = 申請した人の id)
-      `(type NOT IN ('request_added', 'request_decided') OR d5 = ?)`,
-    ],
-    binds: [me.id],
-  };
-}
+// 子に見せない投稿(親だけのタブ・家計の部門・親向けの提案と贈り物・ほかの人の申請)。feed_items(f)の列で決める。
+// タイムラインと、コメント・いいね(src/feed.ts の feedItemVisible)で同じ決まりを使う。? は子の id
+const PARENT_GROUPS = FEED_GROUPS.filter((g) => g.parentOnly).map((g) => g.group);
+const CHILD_FEED = [
+  `f.grp NOT IN (${PARENT_GROUPS.map((g) => `'${g}'`).join(', ')})`,
+  `(f.dept IS NULL OR f.dept <> 'finance')`,
+  `f.audience IS NOT 'parents'`,
+  // 申請は、子には自分が出したものだけ(owner_id = 申請した人)
+  `(f.owner_id IS NULL OR f.owner_id = ?)`,
+];
 
-// その投稿を、この人がタイムラインで見られるか(親はすべて。子は childWhere の決まりで、メールと書類は見られない)
+// その投稿を、この人がタイムラインで見られるか(親はすべて)
 export async function feedItemVisible(env: Env, me: Member, type: string, id: number): Promise<boolean> {
   if (me.role === 'parent') return true;
-  const c = childWhere(me);
-  // その種類の投稿を作る部分だけを調べる(ほかの部分まで読むと、写真の表などを丸ごと読むことになる)
-  const parts = Object.entries(TIMELINE_PARTS).filter(([g]) => g !== 'documents' && g !== 'mail').flatMap(([, ps]) => ps)
-    .filter((p) => {
-      const m = /^SELECT '([a-z_]+)'( AS type| \|\|)/.exec(p);
-      return !m || (m[2] === ' AS type' ? m[1] === type : type.startsWith(m[1]));
-    });
-  if (!parts.length) return false;
-  const res = await env.DB.batch(parts.map((p) => env.DB.prepare(
-    `SELECT 1 FROM (${p}) WHERE type = ? AND id = ? AND ${c.where.join(' AND ')} LIMIT 1`,
-  ).bind(type, id, ...c.binds)));
-  return res.some((r) => r.results.length > 0);
+  return !!(await env.DB.prepare(`SELECT 1 FROM feed_items f WHERE f.type = ? AND f.item_id = ? AND ${CHILD_FEED.join(' AND ')}`)
+    .bind(type, id, me.id).first());
 }
 
+// 続きの位置(next・before)は、前のページの最後の投稿の「時刻|種類|id」。同じ時刻の投稿がページの境目にあっても落とさない
+// (時刻だけのもの(前の画面)も受ける)
 async function timeline(env: Env, me: Member, kind: string, before: string | null) {
-  // 「すべて」には、本人が外したタブを出さない(タブを選べば見られる。src/prefs.ts)
-  const hidden = kind === 'all' ? await hiddenFeedGroups(env, me.id) : new Set<string>();
-  const groups = kind === 'all' ? Object.keys(TIMELINE_PARTS).filter((g) => !hidden.has(g)) : [kind];
-  const parts = groups
-    .filter((g) => Object.hasOwn(TIMELINE_PARTS, g) && !((g === 'documents' || g === 'mail') && me.role !== 'parent'))
-    .flatMap((g) => TIMELINE_PARTS[g]);
-  if (!parts.length) return { items: [], next: null };
-  const where: string[] = [];
-  const binds: unknown[] = [];
-  if (me.role !== 'parent') { const c = childWhere(me); where.push(...c.where); binds.push(...c.binds); }
+  const child = me.role !== 'parent';
+  const where: string[] = [], binds: unknown[] = [];
+  if (kind === 'all') {
+    // 「すべて」には、本人が外したタブを出さない(タブを選べば見られる。src/prefs.ts)
+    const off = [...(await hiddenFeedGroups(env, me.id))];
+    if (off.length) { where.push(`f.grp NOT IN (${off.map(() => '?').join(', ')})`); binds.push(...off); }
+  } else {
+    if (!Object.hasOwn(TIMELINE_PARTS, kind) || (child && PARENT_GROUPS.includes(kind))) return { items: [], next: null };
+    where.push('f.grp = ?'); binds.push(kind);
+  }
+  if (child) { where.push(...CHILD_FEED); binds.push(me.id); }
   // 本人が「しまった」投稿は出さない(src/feed.ts)
-  where.push(`NOT EXISTS (SELECT 1 FROM feed_hidden h WHERE h.member_id = ? AND h.item_type = type AND h.item_id = id)`); binds.push(me.id);
-  const baseWhere = [...where], baseBinds = [...binds];
-  where.push('k IS NOT NULL');
-  const win = parts.some((p) => p.includes(PHOTO_WINDOW)) ? await photoWindow(env, before) : null;
-  // D1 は1つの SELECT で束ねられる数に上限があるので、種類ごとに引いてから並べる。
-  // 種類ごとに、入っているままの時刻(k)で絞って並べる。こうすると索引が使え、新しいほうから必要なぶんだけ読む
-  const results = await env.DB.batch(parts.map((p) => {
-    const w = [...where], b: unknown[] = [];
-    let sql = p;
-    if (p.includes(PHOTO_WINDOW)) { sql = p.replace(PHOTO_WINDOW, 'AND p.created_at >= ? AND p.created_at < ?'); b.push(win!.floor, win!.ceil); }
-    b.push(...binds);
-    if (before) { w.push('k < ?'); b.push(before); }
-    return env.DB.prepare(`SELECT * FROM (${sql}) WHERE ${w.join(' AND ')} ORDER BY k DESC, id DESC LIMIT ${TIMELINE_PAGE}`).bind(...b);
-  }));
-  let rows = results.flatMap((r) => r.results as any[])
-    .filter((r) => r.at)
-    .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : b.id - a.id));
-  // 写真の読む範囲より古い投稿は、このページに出さない(その間の写真の投稿を飛ばさないため)。次のページは範囲の端から
-  const floorAt = win?.full && win.floor ? `${win.floor}:00+09:00` : null;
-  if (floorAt) rows = rows.filter((r) => r.at >= floorAt);
-  rows = rows.slice(0, TIMELINE_PAGE);
-  const next = rows.length === TIMELINE_PAGE ? rows[rows.length - 1].at : floorAt;
-  for (const r of rows) delete r.k;
-  const items = await bumpInsightThreads(env, rows, baseWhere, baseBinds);
+  where.push(`NOT EXISTS (SELECT 1 FROM feed_hidden h WHERE h.member_id = ? AND h.item_type = f.type AND h.item_id = f.item_id)`); binds.push(me.id);
+  const [bAt, bType, bId] = (before ?? '').split('|'), at = toAt(bAt);
+  if (at && /^[a-z_]{1,40}$/.test(bType ?? '') && /^\d{1,12}$/.test(bId ?? '')) { where.push('(f.at, f.type, f.item_id) < (?, ?, ?)'); binds.push(at, bType, Number(bId)); }
+  else if (at) { where.push('f.at < ?'); binds.push(at); }
+  // 索引(feed_items_at・feed_items_grp)の並びのまま読むので、新しいほうから30件読めば止まる
+  const rows = (await env.DB.prepare(
+    `SELECT f.type, f.item_id, f.at FROM feed_items f WHERE ${where.join(' AND ')} ORDER BY f.at DESC, f.type DESC, f.item_id DESC LIMIT ${TIMELINE_PAGE}`,
+  ).bind(...binds).all<FeedRow>()).results;
+  const items = await feedContents(env, rows);
   await annotate(env, items, me.id);
-  return { items, next };
+  const last = rows[rows.length - 1];
+  return { items, next: rows.length === TIMELINE_PAGE ? `${last.at}|${last.type}|${last.item_id}` : null };
 }
 
-// 写真の投稿をまとめる範囲。続きの位置から古いほうへ、写真のある分を TIMELINE_PAGE + 1 個たどる(索引で1件ずつ引くので、表は丸ごと読まない)。
-// floor はいちばん古い分('YYYY-MM-DDTHH:MM')、ceil は続きの位置の分の終わり(':60' はどの秒よりも後に並ぶ)。full は、もっと古い写真が残っていること
-async function photoWindow(env: Env, before: string | null): Promise<{ floor: string | null; ceil: string; full: boolean }> {
-  const ceil = before ? `${before.slice(0, 16)}:60` : '9999';
-  const hops = TIMELINE_PAGE + 1;
-  const r = await env.DB.prepare(
-    `WITH RECURSIVE hop(m, n) AS (
-       SELECT (SELECT substr(created_at, 1, 16) FROM photos WHERE status = 'ready' AND created_at < ?1 ORDER BY created_at DESC LIMIT 1), 1
-       UNION ALL
-       SELECT (SELECT substr(created_at, 1, 16) FROM photos WHERE status = 'ready' AND created_at < hop.m ORDER BY created_at DESC LIMIT 1), n + 1
-       FROM hop WHERE hop.m IS NOT NULL AND n < ?2
-     ) SELECT min(m) AS floor, count(m) AS n FROM hop`,
-  ).bind(ceil, hops).first<{ floor: string | null; n: number }>();
-  return { floor: r?.floor ?? null, ceil, full: (r?.n ?? 0) >= hops };
-}
+type FeedRow = { type: string; item_id: number; at: string };
 
-// 提案へのコメントは、コメントごとの投稿にせず、もとの提案の投稿を新しいコメントの位置に上げる(X のように、同じ投稿は1つだけ)。
-// 同じページに同じ提案が何度も出るときは、いちばん新しい位置の1つだけにする。もとの提案が見られない(しまった・子に見せないなど)ときは出さない。
-// 次のページとの重なりは、画面のほうで消す(すでに出した投稿は出さない)
-async function bumpInsightThreads(env: Env, rows: any[], where: string[], binds: unknown[]): Promise<any[]> {
-  const ids = [...new Set(rows.filter((r) => r.type === 'insight_commented').map((r) => Number(r.d1)))];
-  const posts = new Map<number, any>();
-  if (ids.length) {
-    const r = await env.DB.prepare(
-      `SELECT * FROM (${TIMELINE_PARTS.insights[0]}) WHERE ${[...where, `id IN (${ids.map(() => '?').join(',')})`].join(' AND ')}`,
-    ).bind(...binds, ...ids).all<any>();
-    for (const p of r.results) posts.set(Number(p.id), p);
-  }
-  const seen = new Set<number>();
-  const out: any[] = [];
-  for (const r of rows) {
-    if (r.type !== 'insight_commented' && r.type !== 'insight_posted') { out.push(r); continue; }
-    const id = Number(r.type === 'insight_commented' ? r.d1 : r.id);
-    if (seen.has(id)) continue;
-    const post = r.type === 'insight_posted' ? r : posts.get(id);
-    if (!post) continue;
-    seen.add(id);
-    out.push({ ...post, bumped_at: r.type === 'insight_commented' ? r.at : undefined });
-  }
-  return out;
+// 投稿の種類から、その中身を作る TIMELINE_PARTS の部分を引く(家族会議の項目は 'meeting_' || 種類)
+const PART_OF = Object.values(TIMELINE_PARTS).flat().map((p) => {
+  const m = /^SELECT '([a-z_]+)'( AS type| \|\|)/.exec(p)!;
+  return { p, match: (t: string) => (m[2] === ' AS type' ? t === m[1] : t.startsWith(m[1])) };
+});
+
+// feed_items の行の順のまま、投稿の中身を元の表から引く(種類ごとに id でまとめて引く)。元の行が見つからないものは出さない
+async function feedContents(env: Env, rows: FeedRow[]): Promise<any[]> {
+  const ids = new Map<string, number[]>();
+  for (const r of rows) ids.set(r.type, [...(ids.get(r.type) ?? []), r.item_id]);
+  const reads = [...ids].flatMap(([type, list]) => {
+    const part = PART_OF.find((x) => x.match(type));
+    if (!part) return [];
+    const marks = list.map(() => '?').join(', ');
+    const keys = part.p.includes(PHOTO_KEYS) ? list : [];
+    return [env.DB.prepare(`SELECT * FROM (${part.p.replace(PHOTO_KEYS, marks)}) WHERE type = ? AND id IN (${marks})`).bind(...keys, type, ...list)];
+  });
+  const got = new Map<string, any>();
+  for (const res of reads.length ? await env.DB.batch(reads) : []) for (const r of res.results as any[]) got.set(`${r.type}:${r.id}`, r);
+  return rows.flatMap((f) => {
+    const r = got.get(`${f.type}:${f.item_id}`);
+    if (!r) return [];
+    // 提案は、コメントで上がった時刻を bumped_at で返す(画面は「〜がコメント」と出す)
+    return [f.type === 'insight_posted' && f.at > r.at ? { ...r, bumped_at: f.at } : r];
+  });
 }
 
 // つなぎ元(IP)のハッシュ。ログインしていない人の回数を、つなぎ元ごとに数えるのに使う(IP そのものは残さない)

@@ -29,6 +29,18 @@
 - 家族(`members`)にぶら下がる行(ログイン・通知・好みなど)は `ON DELETE CASCADE`。家族の行そのものは消さず、`status` で止める。
 - JSON の配列で ID を持たない。予定の参加者は `event_participants`、提案に付けた写真は `insight_photos` に入れる。
 
+## タイムラインの表(feed_items)
+
+タイムラインに出る投稿の「何が・いつ・誰に見せるか」だけを `feed_items` に置く(type・item_id・grp(タブ)・at・dept・audience・owner_id)。
+画面は、この表を新しい順に30件読み、中身(題・人の名前・補足)だけを元の表から id で引く(`src/web.ts` の `TIMELINE_PARTS`)。
+
+- 元の表のトリガー(`<表>_feed_insert`・`_feed_update`・`_feed_delete`)が、行が増えた・直った・消えたときに、その行から作る投稿を消してから作り直す。トリガーは `scripts/schema/feed.mjs` で作る。
+- **タイムラインに出す表を足すとき・投稿の決まり(どの行が投稿になるか・時刻・部門・誰に見せるか)を変えるときは、`feed.mjs` と `TIMELINE_PARTS` を一緒に直し、`node scripts/schema/feed.mjs` で作ったトリガーを migration にする**(古いトリガーは `DROP TRIGGER` してから作る)。トリガーを足さずに表だけ足すと、タイムラインに出ない。
+- 写真の投稿は、同じアルバム・同じ人・同じ分(`created_at` の先頭16文字)の写真を1つにまとめる。id はまとめた中でいちばん新しい写真の id。
+- 提案へのコメントは投稿にせず、もとの提案の `at` をいちばん新しいコメントの時刻に上げる。
+- 子に見せない決まり(親だけのタブ・家計の部門・`audience = 'parents'`・ほかの人の申請)は、`feed_items` の列で決める(`CHILD_FEED`)。
+- 続きの位置は、前のページの最後の投稿の「時刻|種類|id」。同じ時刻の投稿がページの境目にあっても落とさない。
+
 ## 列の意味が変わったところ(0056 から)
 
 | 前 | 今 |

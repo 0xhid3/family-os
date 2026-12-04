@@ -2,6 +2,7 @@
 // node scripts/schema/rebuild.mjs scripts/schema/target.sql <今の形の DB(.db)> <出力 .sql> <展開した target の出力 .sql>
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { feedTriggers } from './feed.mjs';
 
 const [targetFile, oldDbFile, outFile, expandedFile] = process.argv.slice(2);
 const NOW = `(strftime('%Y-%m-%dT%H:%M:%S+09:00', 'now', '+9 hours'))`;
@@ -135,6 +136,9 @@ for (const [t, key] of Object.entries(money)) {
   P(`CREATE TRIGGER ${t}_log_update AFTER UPDATE ON ${t} FOR EACH ROW WHEN ${changed}\nBEGIN INSERT INTO change_log (table_name, row_key, op, old) VALUES ('${t}', ${k}, 'update', ${obj}); END;`);
   P(`CREATE TRIGGER ${t}_log_delete AFTER DELETE ON ${t} FOR EACH ROW\nBEGIN INSERT INTO change_log (table_name, row_key, op, old) VALUES ('${t}', ${k}, 'delete', ${obj}); END;`);
 }
+P('');
+P('-- タイムラインの表(feed_items)を保つトリガー(scripts/schema/feed.mjs)。表を作り直すと消えるので付け直す');
+for (const t of feedTriggers()) P(t);
 P('');
 P('-- 参照の確かめ。行き先のない参照が1件でもあれば、ここで止めて全部を取り消す');
 P(`CREATE TABLE _fk_guard (n INTEGER NOT NULL CHECK (n = 0)) STRICT;`);
