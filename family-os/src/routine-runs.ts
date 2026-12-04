@@ -1,11 +1,12 @@
 // ルーティンの実行ログと稼働レポート。
 //
 // 1回の実行(Grok に頼んだ → complete_routine で書き戻した)を routine_runs に1行で残す(migrations/0028_routine_runs.sql)。
-//   頼むとき(src/grok-webhook.ts)… logDispatch で requested の行を作る。頼めなかったら logDispatchFailed で failed にする
+//   頼むとき(src/grok-webhook.ts)… claimDispatch で requested の行を作る。頼めなかったら logDispatchFailed で failed にする
 //                                   (次の10分で頼み直すと、同じ日の failed の行を使い回して attempts を増やす)
+//                                   その日の requested の行が「今日はもう頼んだ」の印で、10分ごとの処理が二度頼まないための鍵になる
 //   書き戻したとき(complete_routine)… logCompletion で、返事待ちの行を posted・skipped にする。頼まずに呼ばれたら direct の行を作る
 //   返事がないとき … 次に同じルーティンを頼むとき、または頼んでから1日たったら missed にする(sweepStaleRuns)
-// ログを書けなくても、ルーティンそのもの(頼む・書き戻す)は止めない(呼ぶ側で握りつぶす)。
+// 書き戻すほうは、ログを書けなくても止めない(呼ぶ側で握りつぶす)。頼むほうは、ログ(印)を書けなければ頼まない(二度頼まないため)。
 import type { Env, ToolSpec } from './types';
 import { addDays, atOf, nowAt, todayJST } from './time';
 import { ToolError, type Handler, requireParent, S, int } from './toolkit';
@@ -24,9 +25,8 @@ const iso = () => nowAt();
 export async function runRoutineNow(env: Env, id: number): Promise<void> {
   const today = todayJST();
   await env.DB.prepare(`UPDATE routines SET run_now = 1, next_run_on = CASE WHEN next_run_on > ? THEN ? ELSE next_run_on END WHERE id = ? AND enabled = 1`).bind(today, today, id).run();
-  const key = `grok_dispatch:${today}`;
-  const sent: number[] = JSON.parse((await env.DB.prepare(`SELECT value FROM settings WHERE key = ?`).bind(key).first<{ value: string }>())?.value ?? '[]');
-  if (sent.includes(id)) await env.DB.prepare(`UPDATE settings SET value = ? WHERE key = ?`).bind(JSON.stringify(sent.filter((x) => x !== id)), key).run();
+  // 返事待ちの行が「今日はもう頼んだ」の印なので、返事なしにして、もう一度頼めるようにする(書き戻されたら、その行を埋め直す。logCompletion)
+  await env.DB.prepare(`UPDATE routine_runs SET status = 'missed', completed_at = ? WHERE routine_id = ? AND status = 'requested'`).bind(iso(), id).run();
 }
 
 export async function sweepStaleRuns(env: Env): Promise<void> {
@@ -34,23 +34,33 @@ export async function sweepStaleRuns(env: Env): Promise<void> {
   await env.DB.prepare(`UPDATE routine_runs SET status = 'missed', completed_at = ? WHERE status = 'requested' AND requested_at < ?`).bind(iso(), before).run();
 }
 
-// Grok に頼む直前に呼ぶ。返り値は各ルーティンの実行ログの id(頼めなかったときに logDispatchFailed へ渡す)
-export async function logDispatch(env: Env, today: string, routines: { id: number; title: string; department_id: string; run_now: number }[]): Promise<number[]> {
-  const now = iso(), ids: number[] = [];
-  for (const r of routines) {
-    // 前に頼んだまま返事のないものは「返事なし」にする(頼み直すのはその分)
-    await env.DB.prepare(`UPDATE routine_runs SET status = 'missed', completed_at = ? WHERE routine_id = ? AND status = 'requested'`).bind(now, r.id).run();
+// Grok に頼む直前に呼ぶ。今日の返事待ちの行がないルーティンだけ、返事待ちの行を作って(今日頼めなかった行があれば、それを頼み直しにして)押さえる。
+// 確かめと書き込みを1つの SQL でするので、10分ごとの処理が重なっても、同じルーティンを同じ日に二度頼まない。
+// 返り値は押さえられたルーティンと、その実行ログの id(頼めなかったときに logDispatchFailed へ渡す)。
+// 途中で書けなくなったら、そこまでに押さえた分だけを返す(押さえたまま頼まないと、1日たつまで頼まなくなるため)
+export async function claimDispatch<T extends { id: number; title: string; department_id: string; run_now: number }>(
+  env: Env, today: string, routines: T[],
+): Promise<{ routine: T; runId: number }[]> {
+  const now = iso(), out: { routine: T; runId: number }[] = [];
+  const free = `NOT EXISTS (SELECT 1 FROM routine_runs WHERE routine_id = ? AND run_on = ? AND status = 'requested')`;
+  for (const r of routines) try {
+    // 前の日に頼んだまま返事のないものは「返事なし」にする(頼み直すのはその分)
+    await env.DB.prepare(`UPDATE routine_runs SET status = 'missed', completed_at = ? WHERE routine_id = ? AND status = 'requested' AND run_on < ?`).bind(now, r.id, today).run();
     const trigger = r.run_now ? 'manual' : 'schedule';
     const retry = await env.DB.prepare(
       `UPDATE routine_runs SET status = 'requested', attempts = attempts + 1, requested_at = ?, completed_at = NULL, reason = NULL, trigger = ?
-       WHERE id = (SELECT id FROM routine_runs WHERE routine_id = ? AND run_on = ? AND status = 'failed' ORDER BY id DESC LIMIT 1) RETURNING id`,
-    ).bind(now, trigger, r.id, today).first<{ id: number }>();
+       WHERE id = (SELECT id FROM routine_runs WHERE routine_id = ? AND run_on = ? AND status = 'failed' ORDER BY id DESC LIMIT 1) AND ${free} RETURNING id`,
+    ).bind(now, trigger, r.id, today, r.id, today).first<{ id: number }>();
     const row = retry ?? await env.DB.prepare(
-      `INSERT INTO routine_runs (routine_id, routine_title, department_id, run_on, trigger, status, requested_at) VALUES (?, ?, ?, ?, ?, 'requested', ?) RETURNING id`,
-    ).bind(r.id, r.title, r.department_id, today, trigger, now).first<{ id: number }>();
-    ids.push(row!.id);
+      `INSERT INTO routine_runs (routine_id, routine_title, department_id, run_on, trigger, status, requested_at)
+       SELECT ?, ?, ?, ?, ?, 'requested', ? WHERE ${free} RETURNING id`,
+    ).bind(r.id, r.title, r.department_id, today, trigger, now, r.id, today).first<{ id: number }>();
+    if (row) out.push({ routine: r, runId: row.id });
+  } catch (e) {
+    console.error('routine run log failed', e);
+    break;
   }
-  return ids;
+  return out;
 }
 
 export async function logDispatchFailed(env: Env, runIds: number[], error: string): Promise<void> {

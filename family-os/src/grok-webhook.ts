@@ -1,7 +1,7 @@
 import type { Env } from './types';
 import { todayJST, describeNow, nowJST } from './time';
 import { notifySafe } from './notify';
-import { logDispatch, logDispatchFailed, sweepStaleRuns } from './routine-runs';
+import { claimDispatch, logDispatchFailed, sweepStaleRuns } from './routine-runs';
 import { agentName, agentSteps, agentTarget, postToAgent, sendRules } from './agent-target';
 
 // ルーティンを頼み先(既定は Grok の「家族OS Webhook」。画面の「ルーティン › 頼み先」で変えられる。src/agent-target.ts)に頼む。
@@ -11,7 +11,7 @@ import { agentName, agentSteps, agentTarget, postToAgent, sendRules } from './ag
 // Grok 側には手順(調べて complete_routine で書き戻す)以外を持たせない。
 // Grok は家族OSの MCP で get_due_routines を呼んで家族のコンテキストを読み、調べて complete_routine で書き戻す。
 // LINE には、ルーティンの「LINE にも送る」(send_line)が付いたものだけ、書き戻したあと Grok が家族のグループに要点を送る。
-// 書き戻すと next_run_on が進むので、同じルーティンを同じ日に二度頼まない(頼んだ id は settings に日付ごとに覚える)。
+// 書き戻すと next_run_on が進むので、同じルーティンを同じ日に二度頼まない。書き戻されるまでは、実行ログの返事待ちの行が「今日はもう頼んだ」の印になる。
 // 頼んだのに書き戻されなかったものは、次の日にまた頼む。
 // 頼んだこと・頼めなかったことは実行ログ(routine_runs。src/routine-runs.ts)に残す。
 const DEFAULT_HOUR = 7, QUIET_UNTIL = 5;
@@ -30,15 +30,10 @@ export async function dispatchDueRoutines(env: Env, opts: { force?: boolean } = 
   ).bind(today, hour, QUIET_UNTIL, DEFAULT_HOUR, hour).all<{ id: number; title: string; cadence: string; department_id: string; department: string; instructions: string; condition: string | null; run_now: number; send_line: number }>()).results;
   if (!due.length) return { sent: [] };
 
-  const key = `grok_dispatch:${today}`;
-  const done = new Set<number>(JSON.parse((await env.DB.prepare(`SELECT value FROM settings WHERE key = ?`).bind(key).first<{ value: string }>())?.value ?? '[]'));
-  const fresh = due.filter((r) => !done.has(r.id));
-  if (!fresh.length) return { sent: [] };
-
-  // 先に「頼んだ」と記録する(10分ごとの Cron が重なっても二度頼まない)
-  await env.DB.prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
-    .bind(key, JSON.stringify([...done, ...fresh.map((r) => r.id)])).run();
-  const runIds = await logDispatch(env, today, fresh).catch((e) => { console.error('routine run log failed', e); return [] as number[]; });
+  // 先に、今日まだ頼んでいないものを実行ログの返事待ちの行で押さえる(10分ごとの Cron が重なっても二度頼まない)。押さえたものだけを頼む
+  const claimed = await claimDispatch(env, today, due);
+  if (!claimed.length) return { sent: [] };
+  const fresh = claimed.map((c) => c.routine), runIds = claimed.map((c) => c.runId);
 
   const actingAs = (await env.DB.prepare(`SELECT name FROM members WHERE role = 'parent' AND status = 'active' AND is_admin = 1 ORDER BY id LIMIT 1`).first<{ name: string }>())?.name ?? null;
   const body = {
@@ -56,9 +51,7 @@ export async function dispatchDueRoutines(env: Env, opts: { force?: boolean } = 
     await postToAgent(env, body);
     return { sent: fresh.map((r) => r.id) };
   } catch (e) {
-    // 頼めなかったら記録を戻し、管理者のベルに出す(次の10分でもう一度頼む)
-    await env.DB.prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
-      .bind(key, JSON.stringify([...done])).run();
+    // 頼めなかったら実行ログを「頼めなかった」にして(返事待ちでなくなるので、次の10分でもう一度頼む)、管理者のベルに出す
     console.error('agent webhook failed', e);
     await logDispatchFailed(env, runIds, String(e)).catch((err) => console.error('routine run log failed', err));
     const admins = (await env.DB.prepare(`SELECT id FROM members WHERE is_admin = 1 AND status = 'active'`).all<{ id: number }>()).results;
