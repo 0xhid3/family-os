@@ -209,6 +209,9 @@ function renderNav() {
       + (d.key === 'finance' ? `<div class="fos-nav__sub" data-sub="finance">${FIN_TABS.map(([k, l]) => `<a class="fos-nav__item fos-nav__item--sub" href="#/finance/${k}" data-route="finance/${k}">${l}</a>`).join('')}</div>` : '')).join('');
   if (!state.isParent) document.querySelectorAll('[data-parent-only]').forEach((el) => el.remove());
   if (!state.isAdmin) document.querySelectorAll('[data-admin-only]').forEach((el) => el.remove());
+  // 育児記録も、家計と同じく配下の画面(記録・まとめ・成長曲線・離乳食)を下に並べる
+  const baby = $('#nav [data-group="baby"]');
+  if (baby && !$('#nav [data-sub="baby"]')) baby.insertAdjacentHTML('afterend', `<div class="fos-nav__sub" data-sub="baby">${BABY_TABS.map(([k, l]) => `<a class="fos-nav__item fos-nav__item--sub" href="#/baby/${k}" data-route="baby/${k}">${l}</a>`).join('')}</div>`);
   // 開いた折りたたみ端末・タブレットでは、メニューがアイコンだけの列になるので、押す前に名前が分かるようにする
   document.querySelectorAll('.fos-nav__item').forEach((a) => { a.title ||= a.textContent.trim(); });
 }
@@ -558,7 +561,9 @@ async function route() {
   const seq = ++routeSeq;
   const path = location.hash.replace(/^#\/?/, '');
   const [head, arg] = path.split('/');
-  markNav(path === '' ? 'home' : head === 'albums' ? 'albums' : head === 'routines' ? 'routines' : head === 'finance' ? `finance/${arg || 'pl'}` : path);
+  // 育児記録: #/baby/<タブ>。タブのない #/baby は、前に開いていたタブ
+  if (head === 'baby' && BABY_TABS.some(([k]) => k === arg)) babyState.tab = arg;
+  markNav(path === '' ? 'home' : head === 'albums' ? 'albums' : head === 'routines' ? 'routines' : head === 'finance' ? `finance/${arg || 'pl'}` : head === 'baby' ? `baby/${babyState.tab}` : path);
   const main = $('#main');
   const stopSkel = watchSkeletons(main);
   main.innerHTML = skel('page');
@@ -2720,6 +2725,8 @@ const hm = (min) => `${Math.floor(min / 60)}時間${String(min % 60).padStart(2,
 const nowLocal = () => jstNow().toISOString().slice(0, 16);
 
 const babyState = { member: null, day: null, tab: 'day', weekEnd: null, kinds: null };
+// 育児記録の中の画面。画面の上の切り替えと、サイドメニューの配下(#/baby/<タブ>)に使う
+const BABY_TABS = [['day', '記録'], ['summary', 'まとめ'], ['growth', '成長曲線'], ['foods', '離乳食']];
 
 function babyDetail(e) {
   const unit = VALUE_UNIT[e.kind] ?? '';
@@ -2739,17 +2746,17 @@ async function viewBaby(main) {
   babyState.day ??= today();
   babyState.weekEnd ??= today();
   babyState.kinds ??= await api('manage_baby_kinds', {}).catch(() => []);
-  const TABS = [['day', '記録'], ['summary', 'まとめ'], ['growth', '成長曲線'], ['foods', '離乳食']];
   main.innerHTML = `
     <header class="fos-pagehead fos-babyhead">
       <div><p class="fos-eyebrow">健康</p><h1 class="fos-h1">育児記録</h1></div>
       <div class="fos-seg" id="b-kid">${kids.map((k) => `<button class="${k.name === babyState.member ? 'is-active' : ''}" data-v="${esc(k.name)}">${esc(k.name)}</button>`).join('')}</div>
     </header>
     <div id="b-next"></div>
-    <div class="fos-seg fos-seg--fill fos-babytabs" id="b-tabs" role="tablist">${TABS.map(([k, l]) => `<button class="${babyState.tab === k ? 'is-active' : ''}" role="tab" aria-selected="${babyState.tab === k}" data-v="${k}">${l}</button>`).join('')}</div>
+    <div class="fos-seg fos-seg--fill fos-babytabs" id="b-tabs" role="tablist">${BABY_TABS.map(([k, l]) => `<button class="${babyState.tab === k ? 'is-active' : ''}" role="tab" aria-selected="${babyState.tab === k}" data-v="${k}">${l}</button>`).join('')}</div>
     <div id="b-body"></div>`;
   $('#b-kid').onclick = (e) => { const b = e.target.closest('button'); if (b) { babyState.member = b.dataset.v; viewBaby(main); } };
-  $('#b-tabs').onclick = (e) => { const b = e.target.closest('button'); if (b) { babyState.tab = b.dataset.v; viewBaby(main); } };
+  // タブを切り替えたら、サイドメニューの配下の印も動くように、#/baby/<タブ> へ移る
+  $('#b-tabs').onclick = (e) => { const b = e.target.closest('button'); if (b) location.hash = `#/baby/${b.dataset.v}`; };
   const body = $('#b-body');
   if (babyState.tab === 'day') await babyDay(body);
   else if (babyState.tab === 'summary') await babySummary(body);
