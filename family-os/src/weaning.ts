@@ -167,7 +167,7 @@ export async function mealItemsOf(env: Env, logIds: number[]): Promise<Map<numbe
 
 async function debutOn(env: Env, memberId: number): Promise<string | null> {
   const r = await env.DB.prepare(
-    `SELECT min(d) AS d FROM (SELECT min(first_on) AS d FROM baby_foods WHERE member_id = ?1 UNION ALL SELECT min(substr(at, 1, 10)) FROM baby_logs WHERE member_id = ?1 AND kind IN ('solids', 'snack', 'meal'))`,
+    `SELECT min(d) AS d FROM (SELECT min(first_on) AS d FROM baby_foods WHERE member_id = ?1 UNION ALL SELECT * FROM (SELECT substr(at, 1, 10) FROM baby_logs WHERE member_id = ?1 AND kind IN ('solids', 'snack', 'meal') ORDER BY baby_logs.at LIMIT 1))`,
   ).bind(memberId).first<{ d: string | null }>();
   return r?.d ?? null;
 }
@@ -331,7 +331,7 @@ export const weaningHandlers: Record<string, Handler> = {
       }
     }
     const recent = (await ctx.env.DB.prepare(
-      `SELECT id, kind, substr(at, 1, 16) AS at, text, mood, note FROM baby_logs WHERE member_id = ? AND kind IN ('solids', 'snack', 'meal') ORDER BY at DESC, id DESC LIMIT 5`,
+      `SELECT id, kind, substr(at, 1, 16) AS at, text, mood, note FROM baby_logs WHERE member_id = ? AND kind IN ('solids', 'snack', 'meal') ORDER BY baby_logs.at DESC, id DESC LIMIT 5`,
     ).bind(m.id).all<any>()).results;
     const items = await mealItemsOf(ctx.env, recent.map((r) => r.id));
     const st = index != null ? STAGES[index] : null;
@@ -356,7 +356,7 @@ export const weaningHandlers: Record<string, Handler> = {
     const from = `${month}-01`, to = addDays(addMonths(from, 1), -1);
     const debut = await debutOn(ctx.env, m.id);
     const meals = (await ctx.env.DB.prepare(
-      `SELECT id, kind, substr(at, 1, 16) AS at, text, mood, note FROM baby_logs WHERE member_id = ? AND kind IN ('solids', 'snack', 'meal') AND at >= ? AND at < ? ORDER BY at, id`,
+      `SELECT id, kind, substr(at, 1, 16) AS at, text, mood, note FROM baby_logs WHERE member_id = ? AND kind IN ('solids', 'snack', 'meal') AND at >= ? AND at < ? ORDER BY baby_logs.at, id`,
     ).bind(m.id, atFromMinute(`${from}T00:00`), atFromMinute(`${addDays(to, 1)}T00:00`)).all<any>()).results;
     const items = await mealItemsOf(ctx.env, meals.map((r) => r.id));
     const firsts = (await ctx.env.DB.prepare(`SELECT food, first_on FROM baby_foods WHERE member_id = ? AND first_on BETWEEN ? AND ? ORDER BY first_on, id`).bind(m.id, from, to).all<{ food: string; first_on: string }>()).results;

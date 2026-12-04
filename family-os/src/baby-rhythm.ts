@@ -130,7 +130,7 @@ export type Rhythm = {
 };
 
 async function loadEvents(env: Env, kidId: number, from: string, to: string): Promise<Ev[]> {
-  return (await env.DB.prepare(`SELECT kind, substr(at, 1, 16) AS at FROM baby_logs WHERE member_id = ? AND at >= ? AND at < ? ORDER BY at, id`)
+  return (await env.DB.prepare(`SELECT kind, substr(at, 1, 16) AS at FROM baby_logs WHERE member_id = ? AND at >= ? AND at < ? ORDER BY baby_logs.at, id`)
     .bind(kidId, atFromMinute(from), atFromMinute(to)).all<Ev>()).results;
 }
 
