@@ -578,6 +578,19 @@ CREATE TABLE feed_hidden (
   hidden_at TEXT NOT NULL DEFAULT $NOW $TS(hidden_at),
   PRIMARY KEY (member_id, item_type, item_id)
 ) STRICT;
+-- タイムラインの投稿(何が・いつ・誰に見せるか)。元の表のトリガーが保つ(scripts/schema/feed.mjs。作り直しのときに付け直す)
+CREATE TABLE feed_items (
+  type     TEXT NOT NULL,
+  item_id  INTEGER NOT NULL,
+  grp      TEXT NOT NULL,
+  at       TEXT NOT NULL,
+  dept     TEXT,
+  audience TEXT,
+  owner_id INTEGER,
+  PRIMARY KEY (type, item_id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX feed_items_at ON feed_items (at);
+CREATE INDEX feed_items_grp ON feed_items (grp, at);
 CREATE TABLE feed_likes (
   item_type  TEXT NOT NULL,
   item_id    INTEGER NOT NULL,
