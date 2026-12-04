@@ -4,6 +4,7 @@ import { todayJST, addDays, atFromMinute } from './time';
 import { ToolError, type Ctx, type Handler, requireParent, resolveMember, activeMembers, S, str, int } from './toolkit';
 import { CATALOG, CATEGORIES, STAGES, ALLERGENS, findCatalog, normFood, stageIndexForMonths, splitFoods, type CatalogFood, type CategoryKey } from './weaning-data';
 
+// 離乳食の記録の種類。SQL では kind IN ('solids', 'snack', 'meal') とこの並びのまま書く(部分索引 baby_logs_meals が使われる条件)
 export const MEAL_KINDS = ['solids', 'snack', 'meal'];
 const LIKING: Record<string, string> = { like: 'すき', normal: 'ふつう', dislike: 'にがて' };
 const REACTION: Record<string, string> = { ok: '問題なし', caution: '様子見', allergy: 'アレルギーの疑い' };
