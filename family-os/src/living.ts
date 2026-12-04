@@ -3,7 +3,7 @@
 //   住まいの期限は、見るのと「済み」はみんな、足す・直すのは親だけ
 //   (献立の機能はやめた。meals の表は残っているが使わない)
 import type { ToolSpec } from './types';
-import { addDays, todayJST } from './time';
+import { addDays, atOf, nowAt, todayJST } from './time';
 import { likeContains } from './like';
 import { ToolError, type Ctx, type Handler, requireParent, isParent, update, getRow, col, S, str, int, DATE } from './toolkit';
 
@@ -91,7 +91,7 @@ async function openShopping(ctx: Ctx) {
 export const livingHandlers: Record<string, Handler> = {
   async list_shopping(ctx, a) {
     const where = [a.include_bought ? `(t.status = 'open' OR (t.status = 'done' AND t.completed_at >= ?))` : `t.status = 'open'`];
-    const binds: unknown[] = a.include_bought ? [new Date(Date.now() - 7 * 86400000).toISOString()] : [];
+    const binds: unknown[] = a.include_bought ? [atOf(Date.now() - 7 * 86400000)] : [];
     if (a.store) { where.push(`t.notes LIKE ?`); binds.push(likeContains(String(a.store))); }
     return (await ctx.env.DB.prepare(
       `SELECT t.id, t.title AS name, t.notes AS note, CASE t.status WHEN 'done' THEN 'bought' ELSE 'open' END AS status, t.completed_at AS bought_at,
@@ -138,7 +138,7 @@ export const livingHandlers: Record<string, Handler> = {
       ? `UPDATE tasks SET status = 'cancelled' WHERE id = ? AND kind = 'shopping'`
       : a.undo ? `UPDATE tasks SET status = 'open', completed_at = NULL WHERE id = ? AND kind = 'shopping'`
         : `UPDATE tasks SET status = 'done', completed_at = ? WHERE id = ? AND kind = 'shopping' AND status = 'open'`;
-    const now = new Date().toISOString();
+    const now = nowAt();
     await ctx.env.DB.batch([...ids].map((id) => (a.remove || a.undo ? ctx.env.DB.prepare(q).bind(id) : ctx.env.DB.prepare(q).bind(now, id))));
     return { ok: true, count: ids.size };
   },
@@ -164,7 +164,7 @@ export const livingHandlers: Record<string, Handler> = {
     if (cur && a.moved) await ctx.env.DB.prepare(`UPDATE residences SET status = 'past' WHERE id = ?`).bind(cur.id).run();
     if (cur && !a.moved) {
       if (!Object.keys(v).length) throw new ToolError('直す項目を入れてください');
-      await update(ctx.env, 'residences', cur.id, { ...v, updated_by: ctx.me.id, updated_at: new Date().toISOString().replace('T', ' ').slice(0, 19) });
+      await update(ctx.env, 'residences', cur.id, { ...v, updated_by: ctx.me.id, updated_at: nowAt() });
       return { ok: true, id: cur.id };
     }
     const keys = Object.keys(v);

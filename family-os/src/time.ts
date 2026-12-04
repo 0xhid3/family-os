@@ -29,6 +29,49 @@ export function addDays(date: string, days: number): string {
   return ymd(d);
 }
 
+// ───── DB の時刻 ─────
+// DB の時刻の列は、すべて日本時間の RFC 3339(2026-12-04T09:30:00+09:00)で持つ(決めごとは docs/db.md)。
+// 形はどの列も CHECK でしばってあるので、ほかの形(世界標準時・秒なし)で書くと書き込みが止まる。
+// 文字のまま大小を比べられる(どれも +09:00 で同じ長さ)。日付は頭の10文字、時:分は 11〜16 文字目。
+// SQL の date()・datetime() は +09:00 を読んで世界標準時に戻すので、この列には使わない(substr と範囲で引く)
+
+// その時刻(ミリ秒)の日本時間
+export function atOf(ms: number = Date.now()): string {
+  return new Date(ms + JST_OFFSET_MS).toISOString().slice(0, 19) + '+09:00';
+}
+
+// 今の日本時間
+export const nowAt = (): string => atOf();
+
+// SQL の中で今の日本時間(列の既定の値と同じ式)。mod には '-7 days' などを足せる
+export const sqlNow = (mod?: string): string => `strftime('%Y-%m-%dT%H:%M:%S+09:00', 'now', '+9 hours'${mod ? `, '${mod}'` : ''})`;
+
+// 画面や AI から来た時刻を、DB の形にする。
+//   'YYYY-MM-DDTHH:MM'・'YYYY-MM-DDTHH:MM:SS'・'YYYY-MM-DD HH:MM' … 日本時間として読む
+//   'Z' や '+hh:mm' の付いたもの … その時差で読んで、日本時間に直す
+// 読めないときは null
+export function toAt(s: unknown): string | null {
+  const v = String(s ?? '').trim().replace(' ', 'T');
+  const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/.exec(v);
+  if (!m) return null;
+  const [, day, hh, mm, ss = '00', zone] = m;
+  if (!zone) {
+    const local = `${day}T${hh}:${mm}:${ss}`;
+    return Number.isNaN(Date.parse(local + 'Z')) || atOf(Date.parse(local + '+09:00')) !== local + '+09:00' ? null : local + '+09:00';
+  }
+  const ms = Date.parse(`${day}T${hh}:${mm}:${ss}${zone.length === 5 ? zone.slice(0, 3) + ':' + zone.slice(3) : zone}`);
+  return Number.isNaN(ms) ? null : atOf(ms);
+}
+
+// 日本時間の時刻を、分までの書き方('YYYY-MM-DDTHH:MM')にする(画面に返す・分で比べるとき)
+export const minuteOf = (at: string): string => at.slice(0, 16);
+
+// 分までの日本時間('YYYY-MM-DDTHH:MM'。育児の記録がコードの中で使う形)を、DB の形にする
+export const atFromMinute = (m: string): string => m.slice(0, 16) + ':00+09:00';
+
+// 時刻どうしの差(分)
+export const minutesBetween = (a: string, b: string): number => Math.round((Date.parse(b) - Date.parse(a)) / 60000);
+
 // 次の日。日付で引くときは substr(col, 1, 10) = ? ではなく「col >= その日 AND col < 次の日」にする(索引が効く)。
 // starts_at('YYYY-MM-DD' か 'YYYY-MM-DDTHH:MM')・taken_at のように、日付で始まる列ならどれでも同じ当たり方になる
 export function dayAfter(date: string): string {

@@ -1,6 +1,6 @@
 import { notifyThreadComment, notifyThreadLike } from './feed';
 import type { Env, Member } from './types';
-import { todayJST } from './time';
+import { atOf, sqlNow, toAt, todayJST } from './time';
 import { likeContains } from './like';
 
 // アルバムの API(画面から使う。ログインした家族だけ)。
@@ -124,7 +124,7 @@ async function createAlbum(env: Env, me: Member, b: Json) {
   if (!title) return err('アルバムの名前を入れてください');
   const r = await env.DB.prepare(
     `INSERT INTO albums (title, description, event_date, created_by) VALUES (?, ?, ?, ?) RETURNING id`,
-  ).bind(title, b.description ? String(b.description).slice(0, 1000) : null, validDate(b.event_date) ?? new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10), me.id).first<{ id: number }>();
+  ).bind(title, b.description ? String(b.description).slice(0, 1000) : null, validDate(b.event_date) ?? atOf(Date.now() + 9 * 3600e3).slice(0, 10), me.id).first<{ id: number }>();
   return json({ ok: true, id: r!.id });
 }
 
@@ -143,7 +143,7 @@ async function getAlbum(env: Env, me: Member, id: number) {
      ORDER BY coalesce(p.taken_at, p.created_at), p.id`,
   ).bind(me.id, id).all()).results;
   // 最後に見た時刻を残す(一覧の「新着」に使う。だれが見たかは画面に出さない)
-  await env.DB.prepare(`INSERT INTO album_views (album_id, member_id, viewed_at) VALUES (?, ?, datetime('now'))
+  await env.DB.prepare(`INSERT INTO album_views (album_id, member_id, viewed_at) VALUES (?, ?, ${sqlNow()})
     ON CONFLICT (album_id, member_id) DO UPDATE SET viewed_at = excluded.viewed_at`).bind(id, me.id).run();
   return json({
     ...album,
@@ -167,14 +167,14 @@ async function updateAlbum(env: Env, me: Member, id: number, b: Json) {
   }
   const keys = Object.keys(f);
   if (!keys.length) return err('変更する項目がありません');
-  await env.DB.prepare(`UPDATE albums SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = datetime('now') WHERE id = ?`)
+  await env.DB.prepare(`UPDATE albums SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ${sqlNow()} WHERE id = ?`)
     .bind(...keys.map((k) => f[k]), id).run();
   // アルバムの日付を変えたら、撮影日が分からない写真(空か、前のアルバムの日付のまま)も新しい日付にそろえる
   if (f.event_date !== undefined && f.event_date !== album.event_date) {
-    const old = album.event_date ? `${album.event_date}T12:00:00` : null;
+    const old = album.event_date ? `${album.event_date}T12:00:00+09:00` : null;
     await env.DB.prepare(
       `UPDATE photos SET taken_at = ? WHERE album_id = ? AND (taken_at IS NULL OR taken_at = ?)`,
-    ).bind(f.event_date ? `${f.event_date}T12:00:00` : null, id, old ?? '').run();
+    ).bind(f.event_date ? `${f.event_date}T12:00:00+09:00` : null, id, old ?? '').run();
   }
   return json({ ok: true });
 }
@@ -248,7 +248,7 @@ async function putFile(req: Request, env: Env, me: Member, id: number, which: 'o
     await env.PHOTOS.put(p.r2_key, req.body, { httpMetadata: { contentType: p.content_type } });
     await env.DB.batch([
       env.DB.prepare(`UPDATE photos SET status = 'ready', size = ? WHERE id = ?`).bind(len, id),
-      env.DB.prepare(`UPDATE albums SET updated_at = datetime('now') WHERE id = ?`).bind(p.album_id),
+      env.DB.prepare(`UPDATE albums SET updated_at = ${sqlNow()} WHERE id = ?`).bind(p.album_id),
     ]);
   } else {
     if (len > MAX_THUMB) return err('サムネイルが大きすぎます', 413);
@@ -305,7 +305,7 @@ async function completeMultipart(env: Env, me: Member, id: number, b: Json) {
   }
   await env.DB.batch([
     env.DB.prepare(`UPDATE photos SET status = 'ready', size = ?, upload_id = NULL WHERE id = ?`).bind(obj.size, id),
-    env.DB.prepare(`UPDATE albums SET updated_at = datetime('now') WHERE id = ?`).bind(p.album_id),
+    env.DB.prepare(`UPDATE albums SET updated_at = ${sqlNow()} WHERE id = ?`).bind(p.album_id),
   ]);
   return json({ ok: true, size: obj.size });
 }
@@ -417,4 +417,5 @@ function extOf(name: string, type: string): string {
 }
 function intOrNull(v: unknown) { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.round(n) : null; }
 function validDate(v: unknown) { return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null; }
-function validDateTime(v: unknown) { return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v) ? v.slice(0, 19) : null; }
+// 撮影日時(画面がファイルから読んだもの。時差がなければ日本時間)を DB の形に
+function validDateTime(v: unknown) { return typeof v === 'string' ? toAt(v.slice(0, 25)) : null; }

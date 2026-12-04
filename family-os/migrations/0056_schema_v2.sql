@@ -1899,15 +1899,15 @@ INSERT INTO feed_hidden__new (member_id, item_type, item_id, hidden_at)
       ELSE hidden_at END
   FROM feed_hidden;
 INSERT INTO feed_likes__new (item_type, item_id, member_id, created_at)
-  SELECT CASE WHEN th LIKE 'insight:%' THEN 'insight' ELSE substr(th, 6, instr(substr(th, 6), ':') - 1) END,
-      CAST(CASE WHEN th LIKE 'insight:%' THEN substr(th, 9) ELSE substr(substr(th, 6), instr(substr(th, 6), ':') + 1) END AS INTEGER),
+  SELECT CASE WHEN th LIKE 'feed:%' THEN substr(th, 6, instr(substr(th, 6), ':') - 1) ELSE substr(th, 1, instr(th, ':') - 1) END,
+      CAST(CASE WHEN th LIKE 'feed:%' THEN substr(substr(th, 6), instr(substr(th, 6), ':') + 1) ELSE substr(th, instr(th, ':') + 1) END AS INTEGER),
       member_id, CASE
       WHEN created_at IS NULL THEN NULL
       WHEN length(created_at) = 19 AND substr(created_at, 11, 1) = ' ' THEN strftime('%Y-%m-%dT%H:%M:%S+09:00', created_at, '+9 hours')
       WHEN substr(created_at, 11, 1) = 'T' AND substr(created_at, -1) = 'Z' THEN strftime('%Y-%m-%dT%H:%M:%S+09:00', created_at, '+9 hours')
       WHEN length(created_at) = 16 AND substr(created_at, 11, 1) = 'T' THEN created_at || ':00+09:00'
       WHEN length(created_at) = 19 AND substr(created_at, 11, 1) = 'T' THEN created_at || '+09:00'
-      ELSE created_at END FROM feed_likes WHERE th LIKE 'insight:%' OR th LIKE 'feed:%:%';
+      ELSE created_at END FROM feed_likes WHERE th LIKE '%:%';
 INSERT INTO baby_kinds__new (id, label, color, sort, status, created_at)
   SELECT id,
     label,

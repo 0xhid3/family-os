@@ -30,6 +30,7 @@ import { likeContains } from './like';
 import * as line from './line';
 import { findOgImage } from './insight-image';
 import { cleanCards, cleanCompare, cleanDone, cleanFlex, cleanPick, replyFlexMessages, replyPlainText } from './line-flex';
+import { atOf, toAt } from './time';
 
 const MAX_MEDIA = 500 * 1024 * 1024;   // これより大きいものは本体を残さない(記録だけ)
 const MAX_TRIES = 20;                  // 取り出せない写真・動画をやり直す回数(10分ごと)
@@ -38,7 +39,7 @@ const apiBase = (env: Env) => env.LINE_API_BASE || 'https://api.line.me';
 // テストのときだけ、手元のにせの LINE に向けられる
 const dataBase = (env: Env) => (env.LINE_DATA_API_BASE?.startsWith('http://localhost') ? env.LINE_DATA_API_BASE : 'https://api-data.line.me');
 const enc = (s: string) => new TextEncoder().encode(s);
-const jst = (ms: number) => new Date(ms + 9 * 3600_000).toISOString().slice(0, 19);
+const jst = (ms: number) => atOf(ms);
 
 async function validSignature(secret: string, body: string, signature: string): Promise<boolean> {
   const key = await crypto.subtle.importKey('raw', enc(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -266,7 +267,7 @@ export async function handleLineApi(req: Request, env: Env, me: Member, path: st
   if (me.role !== 'parent') return Response.json({ error: 'LINE の会話は親だけが見られます' }, { status: 403 });
   const url = new URL(req.url);
   if (req.method === 'GET' && path === '/api/line') {
-    return Response.json(await listMessages(env, url.searchParams.get('q') ?? '', url.searchParams.get('who') ?? '', url.searchParams.get('before')));
+    return Response.json(await listMessages(env, url.searchParams.get('q') ?? '', url.searchParams.get('who') ?? '', toAt(url.searchParams.get('before'))));
   }
   if (req.method === 'GET' && path === '/api/line/people') {
     const rows = (await env.DB.prepare(`SELECT ${WHO} AS who, count(*) AS n FROM line_messages l GROUP BY who ORDER BY n DESC`).all<{ who: string; n: number }>()).results;
@@ -397,8 +398,8 @@ export const lineArchiveHandlers: Record<string, Handler> = {
       where.push(`(l.text LIKE ? ESCAPE '\\' OR l.file_name LIKE ? ESCAPE '\\')`); binds.push(like, like);
     }
     if (a.who) { where.push(`${WHO} = ?`); binds.push(String(a.who)); }
-    if (/^\d{4}-\d{2}-\d{2}$/.test(String(a.from ?? ''))) { where.push('l.sent_at >= ?'); binds.push(`${a.from}T00:00:00`); }
-    if (/^\d{4}-\d{2}-\d{2}$/.test(String(a.to ?? ''))) { where.push('l.sent_at <= ?'); binds.push(`${a.to}T23:59:59`); }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(a.from ?? ''))) { where.push('l.sent_at >= ?'); binds.push(`${a.from}T00:00:00+09:00`); }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(a.to ?? ''))) { where.push('l.sent_at <= ?'); binds.push(`${a.to}T23:59:59+09:00`); }
     const rows = (await ctx.env.DB.prepare(
       `SELECT l.id, l.sent_at, ${WHO} AS who, l.type, l.text, l.file_name FROM line_messages l
        ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY l.sent_at DESC, l.id DESC LIMIT ${limit}`,

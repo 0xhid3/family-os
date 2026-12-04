@@ -7,7 +7,7 @@
 //   返事がないとき … 次に同じルーティンを頼むとき、または頼んでから1日たったら missed にする(sweepStaleRuns)
 // ログを書けなくても、ルーティンそのもの(頼む・書き戻す)は止めない(呼ぶ側で握りつぶす)。
 import type { Env, ToolSpec } from './types';
-import { addDays, todayJST } from './time';
+import { addDays, atOf, nowAt, todayJST } from './time';
 import { ToolError, type Handler, requireParent, S, int } from './toolkit';
 
 export const RUN_STATUS: Record<string, string> = { requested: '返事待ち', posted: '投稿', skipped: '見送り', failed: '頼めなかった', missed: '返事なし' };
@@ -17,7 +17,7 @@ const CADENCE_LABEL: Record<string, string> = { daily: '毎日', weekly: '毎週
 const STALE_HOURS = 24;
 const LATE_MISSED_DAYS = 3; // 返事なしにしたあと、この日数のうちに書き戻されたら、その行を直す
 
-const iso = () => new Date().toISOString();
+const iso = () => nowAt();
 
 // 頼んでから STALE_HOURS たっても書き戻されないものを「返事なし」にする
 // ルーティンを時刻を待たずに回す(10分以内に頼み先へ)。今日すでに頼んだものも、もう一度頼めるようにする。止めてあるものは回さない
@@ -30,7 +30,7 @@ export async function runRoutineNow(env: Env, id: number): Promise<void> {
 }
 
 export async function sweepStaleRuns(env: Env): Promise<void> {
-  const before = new Date(Date.now() - STALE_HOURS * 3600e3).toISOString();
+  const before = atOf(Date.now() - STALE_HOURS * 3600e3);
   await env.DB.prepare(`UPDATE routine_runs SET status = 'missed', completed_at = ? WHERE status = 'requested' AND requested_at < ?`).bind(iso(), before).run();
 }
 
@@ -63,7 +63,7 @@ export async function logDispatchFailed(env: Env, runIds: number[], error: strin
 export async function logCompletion(env: Env, r: { id: number; title: string; department_id: string },
   res: { posted: boolean; insightId?: number | null; reason?: string | null }): Promise<void> {
   const now = iso(), status = res.posted ? 'posted' : 'skipped', reason = res.reason ? String(res.reason).slice(0, 500) : null;
-  const since = new Date(Date.now() - LATE_MISSED_DAYS * 86400e3).toISOString();
+  const since = atOf(Date.now() - LATE_MISSED_DAYS * 86400e3);
   const hit = await env.DB.prepare(
     `UPDATE routine_runs SET status = ?, completed_at = ?, insight_id = ?, reason = ?
      WHERE id = (SELECT id FROM routine_runs WHERE routine_id = ? AND (status = 'requested' OR (status = 'missed' AND requested_at >= ?))

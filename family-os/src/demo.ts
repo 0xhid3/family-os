@@ -9,7 +9,7 @@
 //   日付は今日を基準に作るので、いつ見せても「最近の家族」に見える。
 
 import type { Env, Member } from './types';
-import { todayJST, addDays } from './time';
+import { todayJST, addDays, atOf, toAt } from './time';
 
 const COOKIE = 'fos_demo';
 const DAYS = 30;
@@ -98,7 +98,8 @@ const SKIP = `name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name <> 'd1
 
 async function realSchema(env: Env) {
   return (await env.DB.prepare(
-    `SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL AND type IN ('table', 'index') AND ${SKIP} ORDER BY type DESC, name`,
+    `SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL AND type IN ('table', 'index', 'trigger') AND ${SKIP}
+     ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 ELSE 2 END, name`,
   ).all<{ type: string; name: string; sql: string }>()).results;
 }
 
@@ -163,7 +164,7 @@ export async function resetDemo(env: Env, print?: string): Promise<{ ok: true; t
 
 // ───────── ダミーデータ ─────────
 // データの中身を変えたら SEED_VERSION を上げる(次に開いたときに作り直される)
-const SEED_VERSION = 7;
+const SEED_VERSION = 8;
 
 type V = string | number | boolean | null | undefined;
 function lit(v: V): string {
@@ -172,10 +173,27 @@ function lit(v: V): string {
   if (typeof v === 'number') return Number.isFinite(v) ? String(v) : 'NULL';
   return `'${v.replace(/'/g, "''").replace(/\r?\n/g, "' || char(10) || '")}'`;
 }
+// 時刻の値を DB の形(日本時間の RFC 3339。docs/db.md)に。'YYYY-MM-DDTHH:MM' のような時差のないものは日本時間として読む
+const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$/;
+const dbValue = (v: V): V => (typeof v === 'string' && TIME.test(v) ? toAt(v) : v);
+// 中間の表の行のうち、参照先(写真など)をあとで入れるもの。seedSql の最後に足す
+const LATER: string[] = [];
 function ins(out: string[], table: string, rows: Record<string, V>[]) {
-  for (const r of rows) {
+  for (const row of rows) {
+    const r: Record<string, V> = {};
+    for (const [c, v] of Object.entries(row)) r[c] = dbValue(v);
+    // 予定の参加者・提案の写真は、それぞれの中間の表に入れる(どちらも JSON の配列で書いておく)
+    const people = table === 'events' ? JSON.parse(String(r.participant_ids ?? '[]')) as number[] : null;
+    const photos = table === 'insights' && r.photo_ids ? JSON.parse(String(r.photo_ids)) as number[] : null;
+    if (people) { delete r.participant_ids; r.for_all = people.length ? 0 : 1; }
+    if (photos) delete r.photo_ids;
     const cols = Object.keys(r);
     out.push(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map((c) => lit(r[c])).join(', ')});`);
+    const last = (t: string) => (r.id != null ? lit(r.id) : `(SELECT max(id) FROM ${t})`);
+    for (const m of people ?? []) out.push(`INSERT INTO event_participants (event_id, member_id) VALUES (${last('events')}, ${m});`);
+    // 写真は提案よりあとに入れるので、提案は題で引く
+    const insight = r.id != null ? lit(r.id) : `(SELECT max(id) FROM insights WHERE title = ${lit(r.title)})`;
+    (photos ?? []).forEach((p, i) => LATER.push(`INSERT INTO insight_photos (insight_id, photo_id, position) VALUES (${insight}, ${p}, ${i});`));
   }
 }
 
@@ -262,8 +280,8 @@ function seedSql(photos: PhotoMeta[]): string[] {
   const T = todayJST();
   const d = (n: number) => addDays(T, n);
   const at = (n: number, hm: string) => `${d(n)}T${hm}`;
-  // 作った日時(UTC の 'YYYY-MM-DD HH:MM:SS')。日本時間の n 日後の hm を UTC に直す
-  const ts = (n: number, hm = '09:00') => new Date(new Date(`${d(n)}T${hm}:00+09:00`).getTime()).toISOString().slice(0, 19).replace('T', ' ');
+  // 作った日時(日本時間の n 日後の hm)
+  const ts = (n: number, hm = '09:00') => `${d(n)}T${hm}:00+09:00`;
   const yearsAgo = (y: number, m = 0, dd = 0) => { const x = new Date(`${T}T00:00:00Z`); x.setUTCFullYear(x.getUTCFullYear() - y); x.setUTCMonth(x.getUTCMonth() - m); x.setUTCDate(x.getUTCDate() - dd); return x.toISOString().slice(0, 10); };
   const month = (back: number) => { const x = new Date(`${T.slice(0, 7)}-01T00:00:00Z`); x.setUTCMonth(x.getUTCMonth() - back); return x.toISOString().slice(0, 7); };
   const r = rng(20261125);
@@ -397,9 +415,9 @@ function seedSql(photos: PhotoMeta[]): string[] {
     { department_id: 'leisure', routine_id: 4, kind: 'report', title: '1年前の今日は、はじめての雪', summary: '陽菜と雪だるまを作った日。湊はまだ生まれる前でした', body: '去年の今日は、この冬はじめての雪。陽菜は7歳で、手袋のまま雪だるまを作っていました。帰ってからのココアの写真も残っています。', photo_ids: '[13,12,14]', audience: 'all', created_at: ts(0, '07:00') },
     { department_id: 'health', kind: 'reminder', title: '湊の予防接種、MR が近づいています', summary: '1歳になったらすぐ受けられます。小児科の予約は2週間前が目安', audience: 'all', created_at: ts(-3, '07:00') },
   ]);
-  // ルーティンの実行ログ(稼働レポートに出る)。頼んだ時刻(ISO・UTC)は日本時間の n 日後の hm から作る
-  const iso = (n: number, hm: string) => new Date(`${d(n)}T${hm}:00+09:00`).toISOString();
-  const later = (n: number, hm: string, min: number) => new Date(Date.parse(iso(n, hm)) + min * 60000).toISOString();
+  // ルーティンの実行ログ(稼働レポートに出る)。頼んだ時刻は日本時間の n 日後の hm
+  const iso = (n: number, hm: string) => `${d(n)}T${hm}:00+09:00`;
+  const later = (n: number, hm: string, min: number) => atOf(Date.parse(iso(n, hm)) + min * 60000);
   const runs: Record<string, V>[] = [
     { routine_id: 1, routine_title: '月末の家計の振り返り', department_id: 'finance', run_on: d(-24), trigger: 'schedule', status: 'posted', requested_at: iso(-24, '07:00'), completed_at: later(-24, '07:00', 6), insight_id: 2 },
     ...[-29, -22, -15, -8, -1].map((n, i): Record<string, V> => ({
@@ -708,5 +726,6 @@ function seedSql(photos: PhotoMeta[]): string[] {
     { title: 'ピアノの練習時間を記録したい', area: '学び', status: 'new', requested_by: HINA, via: 'line' },
   ]);
 
+  out.push(...LATER.splice(0));
   return out;
 }

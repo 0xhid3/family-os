@@ -1,7 +1,7 @@
 import PostalMime from 'postal-mime';
 import { handleInviteReply } from './school-run';
 import type { Env } from './types';
-import { addDays, todayJST } from './time';
+import { addDays, atOf, todayJST } from './time';
 import { transactionFromMail } from './finance';
 import { notifySafe } from './notify';
 import { queuePoppins } from './poppins';
@@ -53,7 +53,7 @@ export async function handleEmail(message: ForwardableEmailMessage, env: Env): P
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   ).bind(
     messageId, fromAddress, email.from?.name || null, (message.to || '').toLowerCase(), subject,
-    email.date ? new Date(email.date).toISOString() : null, text, snippetOf(text),
+    email.date && !Number.isNaN(Date.parse(email.date)) ? atOf(Date.parse(email.date)) : null, text, snippetOf(text),
     rule?.department_id ?? null, rule?.service ?? null, needsAction, due,
   ).first<{ id: number }>();
 
@@ -69,7 +69,7 @@ export async function handleEmail(message: ForwardableEmailMessage, env: Env): P
 
   // 6. 保育園(ポピンズ)の日誌のメールなら、読みに行く日誌に入れる(読むのは src/index.ts から processPoppins)
   if (saved) {
-    try { await queuePoppins(env, { mailId: saved.id, from: fromAddress, auth, subject, text, sentAt: email.date ? new Date(email.date).toISOString() : null }); } catch (e) { console.error('poppins queue failed', e); }
+    try { await queuePoppins(env, { mailId: saved.id, from: fromAddress, auth, subject, text, sentAt: email.date && !Number.isNaN(Date.parse(email.date)) ? atOf(Date.parse(email.date)) : null }); } catch (e) { console.error('poppins queue failed', e); }
   }
 
   // 7. 家計のメール(カードの利用通知など)なら、確認待ちの取引を作る

@@ -59,9 +59,10 @@ const special = {
 const fromRows = {
   event_participants: `SELECT DISTINCT e.id, CAST(j.value AS INTEGER) FROM events e, json_each(e.participant_ids) j WHERE json_valid(e.participant_ids)`,
   insight_photos: `SELECT i.id, CAST(j.value AS INTEGER), CAST(j.key AS INTEGER) FROM insights i, json_each(i.photo_ids) j WHERE i.photo_ids IS NOT NULL AND json_valid(i.photo_ids) AND CAST(j.value AS INTEGER) IN (SELECT id FROM photos)`,
-  feed_likes: `SELECT CASE WHEN th LIKE 'insight:%' THEN 'insight' ELSE substr(th, 6, instr(substr(th, 6), ':') - 1) END,
-      CAST(CASE WHEN th LIKE 'insight:%' THEN substr(th, 9) ELSE substr(substr(th, 6), instr(substr(th, 6), ':') + 1) END AS INTEGER),
-      member_id, ${ts('created_at')} FROM feed_likes WHERE th LIKE 'insight:%' OR th LIKE 'feed:%:%'`,
+  // th は 'feed:<種類>:<id>'(タイムラインの投稿)か '<種類>:<id>'(提案・タスクなど)。種類と id に分ける
+  feed_likes: `SELECT CASE WHEN th LIKE 'feed:%' THEN substr(th, 6, instr(substr(th, 6), ':') - 1) ELSE substr(th, 1, instr(th, ':') - 1) END,
+      CAST(CASE WHEN th LIKE 'feed:%' THEN substr(substr(th, 6), instr(substr(th, 6), ':') + 1) ELSE substr(th, instr(th, ':') + 1) END AS INTEGER),
+      member_id, ${ts('created_at')} FROM feed_likes WHERE th LIKE '%:%'`,
 };
 
 const out = [];

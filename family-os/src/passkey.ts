@@ -18,6 +18,7 @@ import { clientHash, crossSite, sessionMember, startSession } from './web';
 import { brandInfo } from './brand';
 import { finishGrant, grantMember } from './line-login';
 import { notifySafe } from './notify';
+import { atOf, nowAt, sqlNow } from './time';
 
 const CHALLENGE_MINUTES = 5;
 const LOGIN_CHALLENGE_LIMIT = 5000; // 5分のあいだに作れる、ログインの問いかけの数(全体。表があふれないように)
@@ -42,9 +43,9 @@ const fail = (msg: string, status = 400) => Response.json({ error: msg }, { stat
 
 async function newChallenge(env: Env, kind: 'register' | 'login', memberId: number | null, ipHash: string | null = null) {
   const challenge = b64u.enc(crypto.getRandomValues(new Uint8Array(32)));
-  const expires = new Date(Date.now() + CHALLENGE_MINUTES * 60_000).toISOString();
+  const expires = atOf(Date.now() + CHALLENGE_MINUTES * 60_000);
   await env.DB.batch([
-    env.DB.prepare(`DELETE FROM auth_challenges WHERE expires_at < ?`).bind(new Date().toISOString()),
+    env.DB.prepare(`DELETE FROM auth_challenges WHERE expires_at < ?`).bind(nowAt()),
     env.DB.prepare(`INSERT INTO auth_challenges (challenge, kind, member_id, expires_at, ip_hash) VALUES (?, ?, ?, ?, ?)`).bind(challenge, kind, memberId, expires, ipHash),
   ]);
   return challenge;
@@ -53,7 +54,7 @@ async function newChallenge(env: Env, kind: 'register' | 'login', memberId: numb
 async function takeChallenge(env: Env, challenge: string, kind: string) {
   const row = await env.DB.prepare(`DELETE FROM auth_challenges WHERE challenge = ? AND kind = ? RETURNING member_id, expires_at`)
     .bind(challenge, kind).first<{ member_id: number | null; expires_at: string }>();
-  return row && row.expires_at > new Date().toISOString() ? row : null;
+  return row && row.expires_at > nowAt() ? row : null;
 }
 
 // clientDataJSON と authenticatorData の共通の確かめ
@@ -160,7 +161,7 @@ export async function handlePasskey(req: Request, env: Env, path: string): Promi
   if (req.method === 'POST' && path === '/auth/passkey/login/options') {
     // ログインしていない人が何度でも呼べるので、使われていない問いかけがたまりすぎたら断る。
     // 同じつなぎ元からは少しだけ(1か所から大量に作られても、ほかの家族は入れる)、全体では表があふれない数まで
-    const now = new Date().toISOString(), ip = await clientHash(req);
+    const now = nowAt(), ip = await clientHash(req);
     const open = await env.DB.prepare(
       `SELECT count(*) AS n, sum(CASE WHEN ip_hash = ? THEN 1 ELSE 0 END) AS mine FROM auth_challenges WHERE kind = 'login' AND expires_at > ?`,
     ).bind(ip, now).first<{ n: number; mine: number | null }>();
@@ -182,7 +183,7 @@ export async function handlePasskey(req: Request, env: Env, path: string): Promi
     if (!ok) return fail('署名を確かめられませんでした', 401);
     // 数が戻っていたら、鍵が複製された疑い(iCloud キーチェーンなどは いつも 0)
     if (pk.sign_count > 0 && c.signCount <= pk.sign_count) return fail('このパスキーは使えません(複製の疑い)', 401);
-    await env.DB.prepare(`UPDATE passkeys SET sign_count = ?, last_used_at = datetime('now') WHERE id = ?`).bind(c.signCount, pk.id).run();
+    await env.DB.prepare(`UPDATE passkeys SET sign_count = ?, last_used_at = ${sqlNow()} WHERE id = ?`).bind(c.signCount, pk.id).run();
     const cookie = await startSession(env, pk.member_id);
     return Response.json({ ok: true }, { headers: { 'set-cookie': cookie } });
   }

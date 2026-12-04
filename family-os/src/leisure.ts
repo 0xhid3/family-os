@@ -5,9 +5,10 @@
 import { readLimited } from './http';
 import { inviteAddress, syncRunInvites } from './school-run';
 import type { Env, ToolSpec } from './types';
-import { addDays, todayJST } from './time';
+import { addDays, sqlNow, todayJST } from './time';
 import { ToolError, type Ctx, type Handler, requireParent, requireAdmin, resolveMember, activeMembers, familyProfile, update, getRow, S, str, int } from './toolkit';
 import { parseIcs } from './ical';
+import { idsOf, PARTICIPANT_IDS, setParticipants } from './event-people';
 
 // ───────── 祝日 ─────────
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -55,7 +56,7 @@ const label = (d: string) => `${+d.slice(5, 7)}/${+d.slice(8)}(${WD[dow(d)]}${ho
 async function freeWindows(env: Env, opts: { from: string; to: string; memberIds: number[]; minDays: number; includeWeekdays: boolean }) {
   const { from, to } = opts;
   const fam = (await env.DB.prepare(
-    `SELECT title, starts_at, coalesce(ends_at, starts_at) AS ends_at, participant_ids FROM events WHERE substr(starts_at, 1, 10) <= ? AND substr(coalesce(ends_at, starts_at), 1, 10) >= ?`,
+    `SELECT title, starts_at, coalesce(ends_at, starts_at) AS ends_at, ${PARTICIPANT_IDS('events')} FROM events WHERE substr(starts_at, 1, 10) <= ? AND substr(coalesce(ends_at, starts_at), 1, 10) >= ?`,
   ).bind(to, from).all<any>()).results;
   const ext = opts.memberIds.length ? (await env.DB.prepare(
     `SELECT e.start_at, e.end_at, e.all_day, c.member_id FROM ext_events e JOIN calendars c ON c.id = e.calendar_id
@@ -65,7 +66,7 @@ async function freeWindows(env: Env, opts: { from: string; to: string; memberIds
   const busy = new Map<string, string[]>();
   const mark = (d: string, why: string) => { const a = busy.get(d) ?? []; a.push(why); busy.set(d, a); };
   for (const e of fam) {
-    const ids: number[] = JSON.parse(e.participant_ids || '[]');
+    const ids = idsOf(e.participant_ids);
     if (ids.length && !ids.some((i) => opts.memberIds.includes(i))) continue;
     for (let d = e.starts_at.slice(0, 10); d <= e.ends_at.slice(0, 10); d = addDays(d, 1)) mark(d, e.title);
   }
@@ -73,7 +74,7 @@ async function freeWindows(env: Env, opts: { from: string; to: string; memberIds
     for (let d = e.start_at.slice(0, 10); d <= e.end_at.slice(0, 10); d = addDays(d, 1)) {
       if (e.all_day) { mark(d, '予定あり'); continue; }
       // 日中(9〜19時)にかかる予定だけを数える
-      const s = d === e.start_at.slice(0, 10) ? e.start_at.slice(11) : '00:00', t = d === e.end_at.slice(0, 10) ? e.end_at.slice(11) : '24:00';
+      const s = d === e.start_at.slice(0, 10) ? e.start_at.slice(11, 16) : '00:00', t = d === e.end_at.slice(0, 10) ? e.end_at.slice(11, 16) : '24:00';
       if (s < '19:00' && t > '09:00') mark(d, '予定あり');
     }
   }
@@ -111,7 +112,7 @@ export async function syncCalendars(env: Env, onlyId?: number) {
       const stmts = [env.DB.prepare(`DELETE FROM ext_events WHERE calendar_id = ?`).bind(c.id)];
       for (const e of evs) stmts.push(env.DB.prepare(`INSERT INTO ext_events (calendar_id, start_at, end_at, all_day, title) VALUES (?, ?, ?, ?, ?)`)
         .bind(c.id, e.start, e.end, e.allDay ? 1 : 0, c.title_scope === 'none' ? null : e.title || null));
-      stmts.push(env.DB.prepare(`UPDATE calendars SET last_synced_at = datetime('now'), last_error = NULL, event_count = ? WHERE id = ?`).bind(evs.length, c.id));
+      stmts.push(env.DB.prepare(`UPDATE calendars SET last_synced_at = ${sqlNow()}, last_error = NULL, event_count = ? WHERE id = ?`).bind(evs.length, c.id));
       for (let i = 0; i < stmts.length; i += 100) await env.DB.batch(stmts.slice(i, i + 100));
       results.push({ id: c.id, name: c.name, events: evs.length });
     } catch (e) {
@@ -137,12 +138,14 @@ async function syncTripEvent(ctx: Ctx, tripId: number) {
   const ids = names.length ? all.filter((m) => names.includes(m.name)).map((m) => m.id) : all.map((m) => m.id);
   const title = `旅行: ${t.title}`;
   if (t.event_id && (await ctx.env.DB.prepare(`SELECT id FROM events WHERE id = ?`).bind(t.event_id).first())) {
-    await ctx.env.DB.prepare(`UPDATE events SET title = ?, starts_at = ?, ends_at = ?, location = ?, participant_ids = ? WHERE id = ?`)
-      .bind(title, t.start_on, t.end_on ?? t.start_on, t.destination, JSON.stringify(ids), t.event_id).run();
+    await ctx.env.DB.batch([
+      ctx.env.DB.prepare(`UPDATE events SET title = ?, starts_at = ?, ends_at = ?, location = ? WHERE id = ?`).bind(title, t.start_on, t.end_on ?? t.start_on, t.destination, t.event_id),
+      ...setParticipants(ctx.env, t.event_id, ids),
+    ]);
   } else {
-    const r = await ctx.env.DB.prepare(`INSERT INTO events (title, department_id, starts_at, ends_at, location, participant_ids, notes, created_by) VALUES (?, 'leisure', ?, ?, ?, ?, ?, ?) RETURNING id`)
-      .bind(title, t.start_on, t.end_on ?? t.start_on, t.destination, JSON.stringify(ids), '旅行の計画から', ctx.me.id).first<{ id: number }>();
-    await ctx.env.DB.prepare(`UPDATE trips SET event_id = ? WHERE id = ?`).bind(r!.id, tripId).run();
+    const r = await ctx.env.DB.prepare(`INSERT INTO events (title, department_id, starts_at, ends_at, location, notes, created_by) VALUES (?, 'leisure', ?, ?, ?, ?, ?) RETURNING id`)
+      .bind(title, t.start_on, t.end_on ?? t.start_on, t.destination, '旅行の計画から', ctx.me.id).first<{ id: number }>();
+    await ctx.env.DB.batch([ctx.env.DB.prepare(`UPDATE trips SET event_id = ? WHERE id = ?`).bind(r!.id, tripId), ...setParticipants(ctx.env, r!.id, ids)]);
   }
 }
 

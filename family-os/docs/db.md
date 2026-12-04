@@ -1,0 +1,47 @@
+# データベースの決めごと
+
+家族OS のデータは Cloudflare D1(SQLite)に入れる。表の形は `scripts/schema/target.sql` にまとめてあり、
+`migrations/0056_schema_v2.sql` はそこから `scripts/schema/rebuild.mjs` で作った。
+
+## 時刻と日付
+
+| 種類 | 形 | 例 |
+|---|---|---|
+| 時刻 | 日本時間の RFC 3339(秒まで、`+09:00` 付き) | `2026-12-04T09:30:00+09:00` |
+| 日付 | `YYYY-MM-DD` | `2026-12-04` |
+| 月 | `YYYY-MM` | `2026-12` |
+| 予定の開始・終了 | 終日は日付、時刻があれば時刻 | `2026-12-04` / `2026-12-04T10:00:00+09:00` |
+
+- どの時刻の列も、CHECK で形をしばってある。世界標準時(`2026-12-04 00:30:00`・`…Z`)や秒のない形(`2026-12-04T09:30`)で書くと、書き込みが止まる。
+- どれも同じ長さ・同じ時差なので、文字のまま大小を比べられる。日付は頭の10文字、時:分は 12〜16 文字目。
+- 日付で引くときは `substr(col, 1, 10) = ?` ではなく、`col >= 'その日' AND col < '次の日'` にする(索引が効く。`dayAfter()`)。
+- **SQL の `date()`・`datetime()` は時刻の列に使わない。** `+09:00` を読んで世界標準時に戻してしまう。`julianday()` の差は使ってよい。
+- 今の時刻は、コードでは `nowAt()`(`src/time.ts`)、SQL の中では `sqlNow()` の式。列の既定の値も同じ式。
+- 画面や AI から来た時刻は `toAt()` で DB の形にする(時差がなければ日本時間として読む)。
+- 育児の記録(`baby_logs.at`)は、コードの中では分までの形(`2026-12-04T09:30`)で扱い、DB との出入りで形を変える(`atFromMinute()`・`substr(at, 1, 16)`)。
+
+## 表の決まり
+
+- すべての表を `STRICT` にする。整数の列に小数は入らない(量・分は四捨五入してから書く)。
+- 直せる行を持つ表には `updated_at` を置く。トリガー(`<表>_touch`)が、行を直したときに自動で今の時刻にする。
+- お金の表(`fin_*`・`kid_pots`・`kid_savings`・`gifts`)は、直す・消す前の行を `change_log` に残す(トリガー)。
+- 家族(`members`)にぶら下がる行(ログイン・通知・好みなど)は `ON DELETE CASCADE`。家族の行そのものは消さず、`status` で止める。
+- JSON の配列で ID を持たない。予定の参加者は `event_participants`、提案に付けた写真は `insight_photos` に入れる。
+
+## 列の意味が変わったところ(0056 から)
+
+| 前 | 今 |
+|---|---|
+| `events.participant_ids`(JSON。空なら全員) | `event_participants` + `events.for_all`。API では `participant_ids` を今までどおり返す(`src/event-people.ts`) |
+| `insights.photo_ids`(JSON) | `insight_photos`(並び順つき) |
+| `tasks.source = 'recurrence:<id>'` | `tasks.recurrence_of` |
+| `baby_logs.kind = 'custom:<id>'` | `kind = 'custom'` + `custom_kind_id`。画面と AI には `custom:<id>` で見せる |
+| `feed_likes.th` | `feed_likes.item_type` + `item_id` |
+
+## 表を作り直すとき
+
+1. `scripts/schema/target.sql` を直す。
+2. `node scripts/schema/rebuild.mjs scripts/schema/target.sql <今の形の DB> <出力 .sql> <展開した target>` で migration を作る。
+3. 本番の写しで、行の数・お金の合計・参照・続き番号が変わらないことを確かめてから出す。
+
+D1 では LIKE・GLOB の型は 50 バイトまで。CHECK の形の確かめは、GLOB ではなく関数で往復させて同じ値に戻るかで見ている。

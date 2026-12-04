@@ -1,6 +1,7 @@
+import { eventTime, idsOf, LISTED, PARTICIPANT_IDS, setParticipants } from './event-people';
 import { deleteDocumentFiles } from './doc-files';
 import type { Env, Member, ToolSpec } from './types';
-import { addDays, dayAfter, describeNow, nextDue, nextRoutineRun, nowJST, todayJST } from './time';
+import { addDays, dayAfter, describeNow, nextDue, nextRoutineRun, nowAt, nowJST, todayJST } from './time';
 import { likeContains } from './like';
 import { appOrigin, createLoginLink } from './web';
 import { brandInfo } from './brand';
@@ -399,6 +400,7 @@ function insightFormat(a: Record<string, any>): { format: string | null; data: s
 function safeJSON(s: string) { try { return JSON.parse(s); } catch { return null; } }
 
 // 提案に付けるアルバムの写真(get_memories の写真の id)。上がっている写真だけ、6枚まで。カードの画像は1枚目
+// 提案に付けるアルバムの写真(insight_photos に並び順つきで入れる。json_each で1つの文で入れられるよう JSON の配列で返す)
 async function photoIds(env: Env, v: unknown): Promise<string | null> {
   const want = (Array.isArray(v) ? v : []).map(Number).filter((n) => Number.isInteger(n) && n > 0);
   const ids = [...new Set(want)].slice(0, 6);
@@ -493,7 +495,7 @@ const handlers: Record<string, Handler> = {
     const f: Record<string, unknown> = pick(a, ['content', 'category', 'status']);
     if (a.pinned !== undefined) f.pinned = a.pinned ? 1 : 0;
     if (!Object.keys(f).length) throw new ToolError('変更する項目がありません');
-    f.updated_at = new Date().toISOString().replace('T', ' ').slice(0, 19);
+    f.updated_at = nowAt();
     await update(ctx.env, 'context_notes', a.id, f);
     return { ok: true };
   },
@@ -529,7 +531,7 @@ const handlers: Record<string, Handler> = {
     const r = await getRow(ctx.env, 'routines', a.id);
     const next = nextRoutineRun(todayJST(), r.cadence, r.run_weekday, r.run_day);
     const stmts = [
-      ctx.env.DB.prepare(`UPDATE routines SET last_run_at = ?, next_run_on = ?, run_now = 0 WHERE id = ?`).bind(new Date().toISOString(), next, r.id),
+      ctx.env.DB.prepare(`UPDATE routines SET last_run_at = ?, next_run_on = ?, run_now = 0 WHERE id = ?`).bind(nowAt(), next, r.id),
     ];
     if (!a.skip) {
       const title = String(a.title ?? '').trim().slice(0, 200), summary = String(a.summary ?? '').trim().slice(0, 1000);
@@ -537,9 +539,11 @@ const handlers: Record<string, Handler> = {
       const fmt = insightFormat(a);
       const photos = await photoIds(ctx.env, a.photo_ids);
       stmts.push(ctx.env.DB.prepare(
-        `INSERT INTO insights (department_id, routine_id, kind, title, summary, body, links, audience, image_url, image_checked, format, data, photo_ids) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+        `INSERT INTO insights (department_id, routine_id, kind, title, summary, body, links, audience, image_url, image_checked, format, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
       ).bind(r.department_id, r.id, a.kind ?? 'research', title, summary, a.body ? String(a.body).slice(0, 20000) : null, cleanLinks(a.links), r.audience,
-        /^https:\/\/\S+$/.test(String(a.image_url ?? '')) ? String(a.image_url) : null, /^https:\/\//.test(String(a.image_url ?? '')) ? 1 : 0, fmt.format, fmt.data, photos));
+        /^https:\/\/\S+$/.test(String(a.image_url ?? '')) ? String(a.image_url) : null, /^https:\/\//.test(String(a.image_url ?? '')) ? 1 : 0, fmt.format, fmt.data));
+      // 同じ batch(1つのトランザクション)の中なので、いちばん大きい id が今入れた提案
+      if (photos) stmts.push(ctx.env.DB.prepare(`INSERT INTO insight_photos (insight_id, photo_id, position) SELECT (SELECT max(id) FROM insights), value, key FROM json_each(?)`).bind(photos));
     }
     const res = await ctx.env.DB.batch(stmts);
     const newId = (res[1]?.results?.[0] as { id?: number } | undefined)?.id;
@@ -606,10 +610,11 @@ const handlers: Record<string, Handler> = {
   async post_insight(ctx, a) {
     requireParent(ctx, '提案の投稿');
     const r = await ctx.env.DB.prepare(
-      `INSERT INTO insights (department_id, kind, title, summary, body, links, audience, author, created_by, format, data, photo_ids) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+      `INSERT INTO insights (department_id, kind, title, summary, body, links, audience, author, created_by, format, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
     ).bind(resolveDept(a.department), a.kind ?? 'proposal', String(a.title).slice(0, 200), String(a.summary).slice(0, 1000),
-      a.body ? String(a.body).slice(0, 20000) : null, cleanLinks(a.links), a.audience ?? 'all', '家庭秘書', ctx.me.id, ...Object.values(insightFormat(a)),
-      await photoIds(ctx.env, a.photo_ids)).first<{ id: number }>();
+      a.body ? String(a.body).slice(0, 20000) : null, cleanLinks(a.links), a.audience ?? 'all', '家庭秘書', ctx.me.id, ...Object.values(insightFormat(a))).first<{ id: number }>();
+    const photos = await photoIds(ctx.env, a.photo_ids);
+    if (photos) await ctx.env.DB.prepare(`INSERT INTO insight_photos (insight_id, photo_id, position) SELECT ?, value, key FROM json_each(?)`).bind(r!.id, photos).run();
     await notifyInsight(ctx.env, { id: r!.id, title: String(a.title), summary: String(a.summary), department_id: resolveDept(a.department)!, audience: a.audience ?? 'all' }, ctx.me.id);
     return { ok: true, id: r!.id };
   },
@@ -746,11 +751,11 @@ const handlers: Record<string, Handler> = {
     // 完了・取り消しをくり返すと、先の回が何件も積み上がっていたため
     if (f.status === 'open' && t.status === 'done' && t.recurrence) {
       await ctx.env.DB.prepare(
-        `DELETE FROM tasks WHERE source = ? AND status = 'open' AND progress IS NULL
+        `DELETE FROM tasks WHERE recurrence_of = ? AND status = 'open' AND progress IS NULL
            AND NOT EXISTS (SELECT 1 FROM task_comments c WHERE c.task_id = tasks.id)
            AND NOT EXISTS (SELECT 1 FROM insights i WHERE i.task_id = tasks.id)
            AND NOT EXISTS (SELECT 1 FROM mails m WHERE m.task_id = tasks.id)`,
-      ).bind(`recurrence:${t.id}`).run();
+      ).bind(t.id).run();
     }
     if (a.department !== undefined) { f.department_id = resolveDept(a.department); guardFinance(ctx, f.department_id as string); }
     if (a.assignee !== undefined) f.assignee_id = (await resolveMember(ctx, a.assignee))?.id ?? null;
@@ -758,16 +763,16 @@ const handlers: Record<string, Handler> = {
     let next: number | undefined, nextDueDate: string | undefined;
     if (f.status === 'open' && t.status !== 'open') f.completed_by = null;
     if (a.status === 'done' && t.status !== 'done') {
-      f.completed_at = new Date().toISOString();
+      f.completed_at = nowAt();
       f.completed_by = ctx.me.id;
       const rec = (f.recurrence !== undefined ? f.recurrence : t.recurrence) as string | null;
       if (rec) {
         const base = (f.due_date as string) ?? t.due_date ?? todayJST();
         const r = await ctx.env.DB.prepare(
-          // source の recurrence:<元の id> で「繰り返しで自動で作った回」と分かるようにする(タイムラインでは「追加」として出さない)
-          `INSERT INTO tasks (title, department_id, assignee_id, due_date, recurrence, notes, created_by, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+          // recurrence_of(元の回の id)で「繰り返しで自動で作った回」と分かるようにする(タイムラインでは「追加」として出さない)
+          `INSERT INTO tasks (title, department_id, assignee_id, due_date, recurrence, notes, created_by, recurrence_of) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
         ).bind(f.title ?? t.title, f.department_id ?? t.department_id, f.assignee_id !== undefined ? f.assignee_id : t.assignee_id,
-          nextDue(base, rec), rec, f.notes ?? t.notes, t.created_by, `recurrence:${t.id}`).first<{ id: number }>();
+          nextDue(base, rec), rec, f.notes ?? t.notes, t.created_by, t.id).first<{ id: number }>();
         next = r!.id; nextDueDate = nextDue(base, rec);
       }
     }
@@ -790,13 +795,13 @@ const handlers: Record<string, Handler> = {
     if (dept) { where.push('e.department_id = ?'); binds.push(dept); }
     if (!isParent(ctx)) where.push(`e.department_id <> 'finance'`);
     const rows = (await ctx.env.DB.prepare(
-      `SELECT e.id, e.title, d.name AS department, e.starts_at, e.ends_at, e.location, e.participant_ids, ${col('e.driver_id', 'driver')}, e.notes, e.kind
+      `SELECT e.id, e.title, d.name AS department, e.starts_at, e.ends_at, e.location, ${PARTICIPANT_IDS('e')}, ${col('e.driver_id', 'driver')}, e.notes, e.kind
        FROM events e JOIN departments d ON d.id = e.department_id WHERE ${where.join(' AND ')} ORDER BY e.starts_at LIMIT 100`,
     ).bind(...binds).all<any>()).results;
     const members = await activeMembers(ctx.env);
     return rows.map(({ participant_ids, ...r }) => ({
       ...r,
-      participants: (JSON.parse(participant_ids || '[]') as number[]).map((id) => members.find((m) => m.id === id)?.name ?? `#${id}`),
+      participants: idsOf(participant_ids).map((id) => members.find((m) => m.id === id)?.name ?? `#${id}`),
     }));
   },
 
@@ -805,13 +810,18 @@ const handlers: Record<string, Handler> = {
     guardFinance(ctx, dept);
     const ids = await participantIds(ctx, a.participants);
     const driver = await resolveMember(ctx, a.driver);
+    const starts = eventTime(a.starts_at);
+    if (!starts) throw new ToolError('starts_at は YYYY-MM-DD か YYYY-MM-DDTHH:MM(日本時間)で入れてください');
+    const ends = a.ends_at ? eventTime(a.ends_at) : null;
+    if (a.ends_at && !ends) throw new ToolError('ends_at は YYYY-MM-DD か YYYY-MM-DDTHH:MM(日本時間)で入れてください');
     const r = await ctx.env.DB.prepare(
-      `INSERT INTO events (title, department_id, starts_at, ends_at, location, participant_ids, driver_id, notes, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-    ).bind(a.title, dept, a.starts_at, a.ends_at ?? null, a.location ?? null, JSON.stringify(ids), driver?.id ?? null, a.notes ?? null, ctx.me.id)
+      `INSERT INTO events (title, department_id, starts_at, ends_at, location, driver_id, notes, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+    ).bind(a.title, dept, starts, ends, a.location ?? null, driver?.id ?? null, a.notes ?? null, ctx.me.id)
       .first<{ id: number }>();
+    await ctx.env.DB.batch(setParticipants(ctx.env, r!.id, ids));
     // 参加者・送迎の担当にされた人に知らせる(入れた本人は除く)
-    const when = String(a.starts_at).replace('T', ' ').replace(/-/g, '/');
+    const when = starts.slice(0, 16).replace('T', ' ').replace(/-/g, '/');
     for (const id of await activeIds(ctx.env, [...ids, driver?.id], ctx.me.id, dept === 'finance')) {
       await notifySafe(ctx.env, [id], {
         kind: 'event_assigned', title: `${ctx.me.name}さんが予定に入れました`,
@@ -827,7 +837,7 @@ const handlers: Record<string, Handler> = {
     // 子が直せる・消せるのは、自分が入れた予定か、自分が参加する・送り迎えをする予定だけ(タスクと同じ考え方)
     if (!isParent(ctx)) {
       let mine = e.created_by === ctx.me.id || e.driver_id === ctx.me.id;
-      try { mine ||= (JSON.parse(e.participant_ids || '[]') as number[]).includes(ctx.me.id); } catch { /* 形が違えば参加者ではない */ }
+      mine ||= !!await ctx.env.DB.prepare(`SELECT 1 FROM events e WHERE e.id = ? AND ${LISTED('e')}`).bind(a.id, ctx.me.id).first();
       if (!mine) throw new ToolError('自分が入れた予定か、自分が参加する予定だけ直せます');
     }
     if (a.delete) {
@@ -835,11 +845,19 @@ const handlers: Record<string, Handler> = {
       await afterEventChange(ctx.env, e, true);
       return { ok: true, deleted: true };
     }
-    const f: Record<string, unknown> = pick(a, ['title', 'starts_at', 'ends_at', 'location', 'notes']);
+    const f: Record<string, unknown> = pick(a, ['title', 'location', 'notes']);
+    for (const k of ['starts_at', 'ends_at'] as const) {
+      if (a[k] === undefined) continue;
+      if (k === 'ends_at' && (a[k] === null || a[k] === '')) { f[k] = null; continue; }
+      const v = eventTime(a[k]);
+      if (!v) throw new ToolError(`${k} は YYYY-MM-DD か YYYY-MM-DDTHH:MM(日本時間)で入れてください`);
+      f[k] = v;
+    }
     if (a.department !== undefined) { f.department_id = resolveDept(a.department); guardFinance(ctx, f.department_id as string); }
-    if (a.participants !== undefined) f.participant_ids = JSON.stringify(await participantIds(ctx, a.participants));
     if (a.driver !== undefined) f.driver_id = (await resolveMember(ctx, a.driver))?.id ?? null;
-    await update(ctx.env, 'events', a.id, f);
+    if (!Object.keys(f).length && a.participants === undefined) throw new ToolError('変更する項目がありません');
+    if (Object.keys(f).length) await update(ctx.env, 'events', a.id, f);
+    if (a.participants !== undefined) await ctx.env.DB.batch(setParticipants(ctx.env, Number(a.id), await participantIds(ctx, a.participants)));
     // 保育園の日なら送り・お迎えを置き直し、送り・お迎えなら担当の会社のカレンダーへの招待を送り直す
     await afterEventChange(ctx.env, e, false);
     return { ok: true };
@@ -955,7 +973,7 @@ const handlers: Record<string, Handler> = {
       if (r.requester_id === ctx.me.id) throw new ToolError('自分の申請は、もう一人の親が承認してください');
     }
     await update(ctx.env, 'requests', a.id, {
-      status: a.decision, decided_by: ctx.me.id, decided_at: new Date().toISOString(),
+      status: a.decision, decided_by: ctx.me.id, decided_at: nowAt(),
       note: a.note ? [r.note, a.note].filter(Boolean).join(' / ') : r.note,
     });
     if (a.decision !== 'withdrawn' && r.requester_id !== ctx.me.id) {
@@ -1177,8 +1195,8 @@ async function routineFeedback(env: Env, routineId: number, today: string) {
   const likes = new Map<number, number>(), comments = new Map<number, { by: string; body: string }[]>();
   if (ids.length) {
     const q = ids.map(() => '?').join(',');
-    for (const l of (await env.DB.prepare(`SELECT th, count(*) AS n FROM feed_likes WHERE th IN (${q}) GROUP BY th`).bind(...ids.map((i) => `insight:${i}`)).all<{ th: string; n: number }>()).results) {
-      likes.set(Number(l.th.slice(8)), l.n);
+    for (const l of (await env.DB.prepare(`SELECT item_id, count(*) AS n FROM feed_likes WHERE item_type = 'insight' AND item_id IN (${q}) GROUP BY item_id`).bind(...ids).all<{ item_id: number; n: number }>()).results) {
+      likes.set(l.item_id, l.n);
     }
     // 家族のコメント(家庭秘書の返信は入れない)。新しいものから、提案ごとに3つまで
     for (const c of (await env.DB.prepare(

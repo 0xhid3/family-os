@@ -2,6 +2,7 @@
 // 設定は本人だけが変えられる(画面の「通知とタイムライン」、LINE の家庭秘書)。行がなければ下の既定で動く。
 import type { Env, Member, ToolSpec } from './types';
 import { ToolError, type Handler, S, str } from './toolkit';
+import { sqlNow } from './time';
 
 export type NotifyLevel = 'push' | 'bell' | 'off';
 const LEVELS: NotifyLevel[] = ['push', 'bell', 'off'];
@@ -119,6 +120,6 @@ export const prefHandlers: Record<string, Handler> = {
 async function put(env: Env, memberId: number, key: string, value: string) {
   await env.DB.prepare(
     `INSERT INTO member_prefs (member_id, key, value) VALUES (?, ?, ?)
-     ON CONFLICT (member_id, key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`,
+     ON CONFLICT (member_id, key) DO UPDATE SET value = excluded.value, updated_at = ${sqlNow()}`,
   ).bind(memberId, key, value).run();
 }

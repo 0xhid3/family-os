@@ -1,5 +1,6 @@
 import type { ToolSpec } from './types';
 import { ToolError, type Handler, requireParent, S, str, int, DATE } from './toolkit';
+import { sqlNow } from './time';
 
 // ポピンズのメモリー(その日の園での様子)の「ナーサリーより」の欄を読み取る(src/poppins.ts が、読んだページを渡す)。
 // 読み取ったものは nursery_memories.data にしまい、育児記録に入れるのはルーティン「保育園の日誌」(家庭秘書)が下の道具で行う。
@@ -106,7 +107,7 @@ export const nurseryHandlers: Record<string, Handler> = {
   },
   async set_nursery_memory_done(ctx, a) {
     requireParent(ctx, '保育園のメモリー');
-    const r = await ctx.env.DB.prepare(`UPDATE nursery_memories SET imported_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), imported = ? WHERE id = ? AND data IS NOT NULL RETURNING id`)
+    const r = await ctx.env.DB.prepare(`UPDATE nursery_memories SET imported_at = ${sqlNow()}, imported = ? WHERE id = ? AND data IS NOT NULL RETURNING id`)
       .bind(a.summary ? String(a.summary).slice(0, 300) : null, Number(a.id)).first();
     if (!r) throw new ToolError(`メモリーの id ${a.id} が見つかりません`);
     return { ok: true };
