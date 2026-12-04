@@ -858,7 +858,7 @@ function wireMenu(main, x) {
 
 function feedItem(it) {
   const actor = it.actor ? esc(san(it.actor)) : '';
-  const src = it.type === 'mail_received' || it.type === 'insight_posted' || it.type === 'insight_commented' ? null : it.d4; // メールの d4 は期限らしい日付、提案の d4 は誰向けか
+  const src = it.type === 'mail_received' || it.type === 'insight_posted' ? null : it.d4; // メールの d4 は期限らしい日付、提案の d4 は誰向けか
   // 提案から作ったタスク・議題は、取り込みではなく、提案の小さなカードを付けて出す
   const fromInsight = Number(String(src ?? '').match(/^insight:(\d+)$/)?.[1]) || null;
   // 「取り込み」の印は、外から取り込んだものだけに付ける(家族OSの中で作ったものには付けない)
@@ -908,13 +908,6 @@ function feedItem(it) {
       action = `<a class="fos-icard" href="#/insights/${it.id}">${insightImg(it.id)}<div class="fos-icard__body"><strong>${esc(it.title)}</strong><p>${esc(it.d1)}</p></div></a>`;
       break;
     }
-    case 'insight_commented':
-      // ツイートのように: コメントは本文、その下に提案の小さなカード
-      verb = `${actor}が提案にコメント`;
-      title = '';
-      tweet = esc(it.d2);
-      action = `<a class="fos-icard" href="#/insights/${it.d1}">${insightImg(it.d1)}<div class="fos-icard__body"><strong>${esc(it.title)}</strong></div></a>`;
-      break;
     case 'photos_added': {
       verb = `${actor || ''}がアルバムに${it.d1}件追加`;
       title = `<a href="#/albums/${it.d3}">${esc(it.title)}</a>`;

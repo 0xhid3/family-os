@@ -366,7 +366,7 @@ const TIMELINE_PARTS: Record<string, string[]> = {
     part(`'insight_posted'`, 'i.id', 'i.created_at', 'i.department_id', 'i.author', 'i.title',
       ['i.summary', 'i.kind', '(SELECT title FROM routines WHERE id = i.routine_id)', 'i.audience',
         `(i.saved_at IS NOT NULL) || ',' || coalesce(i.task_id, '') || ',' || coalesce(i.meeting_item_id, '')`], `FROM insights i WHERE i.status = 'active'`),
-    // 提案へのコメントは、コメントごとの投稿にせず、もとの提案をいちばん新しいコメントの時刻に上げる(feed_items の at。bumped_at で返す)
+    // 提案へのコメントは、コメントごとの投稿にせず、もとの提案をいちばん新しいコメントの時刻に上げる(feed_items の at)
   ],
   // 写真: 同じアルバムに同じ人が同じ時間(分)に上げたものを1つの投稿にまとめる
   album: [
@@ -469,12 +469,7 @@ async function feedContents(env: Env, rows: FeedRow[]): Promise<any[]> {
   });
   const got = new Map<string, any>();
   for (const res of reads.length ? await env.DB.batch(reads) : []) for (const r of res.results as any[]) got.set(`${r.type}:${r.id}`, r);
-  return rows.flatMap((f) => {
-    const r = got.get(`${f.type}:${f.item_id}`);
-    if (!r) return [];
-    // 提案は、コメントで上がった時刻を bumped_at で返す(画面は「〜がコメント」と出す)
-    return [f.type === 'insight_posted' && f.at > r.at ? { ...r, bumped_at: f.at } : r];
-  });
+  return rows.flatMap((f) => got.get(`${f.type}:${f.item_id}`) ?? []);
 }
 
 // つなぎ元(IP)のハッシュ。ログインしていない人の回数を、つなぎ元ごとに数えるのに使う(IP そのものは残さない)

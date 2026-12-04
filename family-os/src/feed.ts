@@ -19,7 +19,6 @@ export function threadOf(r: Row): string {
   switch (r.type) {
     case 'task_added': case 'task_done': return `task:${r.id}`;
     case 'insight_posted': return `insight:${r.id}`;
-    case 'insight_commented': return `insight:${r.d1}`;
     case 'photo_commented': case 'photo_liked': return `photo:${r.d1}`;
     case 'photos_added': return Number(r.d1) === 1 ? `photo:${Number(r.d2)}` : `feed:${r.type}:${r.id}`;
     default: return `feed:${r.type}:${r.id}`;

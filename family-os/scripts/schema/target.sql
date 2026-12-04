@@ -629,7 +629,6 @@ CREATE TABLE baby_logs (
 ) STRICT;
 CREATE INDEX baby_logs_member_at ON baby_logs (member_id, at);
 CREATE INDEX baby_logs_source ON baby_logs (member_id, source);
-CREATE INDEX baby_logs_milestone ON baby_logs (created_at) WHERE kind = 'milestone';
 CREATE INDEX baby_logs_custom_kind ON baby_logs (custom_kind_id) WHERE custom_kind_id IS NOT NULL;
 -- 離乳食の記録だけの索引(0057)。kind IN ('solids', 'snack', 'meal') と同じ並びで書いた問い合わせで使われる
 CREATE INDEX baby_logs_meals ON baby_logs (member_id, at) WHERE kind IN ('solids', 'snack', 'meal');
