@@ -40,6 +40,7 @@ const FEED_KINDS = ['breast', 'formula', 'pumped', 'solids', 'snack', 'meal', 'd
 // (読むときは AT_MIN で頭の16文字、書く・比べるときは atFromMinute)
 const nowAt = () => nowJST().toISOString().slice(0, 16);
 const AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
+// 注意: `AS at` と別名を付けると、ORDER BY at は列ではなくこの式を指し、索引の順で読めなくなる。並べるときは `表.at` と書く
 export const AT_MIN = (col: string) => `substr(${col}, 1, 16)`;
 // 自分で作った種類は、DB では kind = 'custom' と custom_kind_id。画面と AI には 'custom:<id>' で見せる
 export const KIND_OUT = (p = '') => `CASE WHEN ${p}kind = 'custom' THEN 'custom:' || ${p}custom_kind_id ELSE ${p}kind END`;
@@ -235,7 +236,7 @@ export const babyHandlers: Record<string, Handler> = {
     for (const e of inDay) if (items.has(e.id)) e.items = items.get(e.id);
     const diary = await ctx.env.DB.prepare(`SELECT body, photo_id, (SELECT name FROM members WHERE id = updated_by) AS by FROM baby_diary WHERE member_id = ? AND day = ?`).bind(m.id, day).first();
     const lastFeed = await ctx.env.DB.prepare(
-      `SELECT kind, ${AT_MIN('at')} AS at FROM baby_logs WHERE member_id = ? AND kind IN (${FEED_KINDS.map(() => '?').join(',')}) AND at <= ? ORDER BY at DESC LIMIT 1`,
+      `SELECT kind, ${AT_MIN('at')} AS at FROM baby_logs WHERE member_id = ? AND kind IN (${FEED_KINDS.map(() => '?').join(',')}) AND at <= ? ORDER BY baby_logs.at DESC LIMIT 1`,
     ).bind(m.id, ...FEED_KINDS, atFromMinute(now)).first<{ kind: string; at: string }>();
     const ongoing = intervals.find((i) => i.ongoing);
     return {
