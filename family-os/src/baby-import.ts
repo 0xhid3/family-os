@@ -6,6 +6,7 @@
 //   - 離乳食・おやつ・ごはんの中身は記録のメモとして残す(食材リストへは extract_foods のときだけ)
 import type { Env } from './types';
 import { ToolError } from './tools';
+import { atFromMinute } from './time';
 
 const GROWTH_NOTE = 'ぴよログから';
 const AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
@@ -34,14 +35,16 @@ export async function importBaby(env: Env, body: any) {
   let skipped = 0;
   for (const e of Array.isArray(body.events) ? body.events : []) {
     let kind = String(e.kind ?? '');
-    if (kind.startsWith('custom:')) { const id = kindIds.get(kind.slice(7)); if (!id) { skipped++; continue; } kind = `custom:${id}`; }
+    let customId: number | null = null;
+    if (kind.startsWith('custom:')) { const id = kindIds.get(kind.slice(7)); if (!id) { skipped++; continue; } kind = 'custom'; customId = id; }
     else if (!KINDS.has(kind)) { skipped++; continue; }
     if (!AT.test(String(e.at))) { skipped++; continue; }
     const num = (v: unknown) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+    const int = (v: unknown) => { const n = num(v); return n == null ? null : Math.round(n); };
     const text = e.text ? String(e.text).slice(0, 300) : null;
     stmts.push(env.DB.prepare(
-      `INSERT INTO baby_logs (member_id, kind, at, amount_ml, left_min, right_min, value, text, note, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(member.id, kind, e.at, num(e.amount_ml), num(e.left_min), num(e.right_min), num(e.value), text, e.note ? String(e.note).slice(0, 500) : null, source));
+      `INSERT INTO baby_logs (member_id, kind, custom_kind_id, at, amount_ml, left_min, right_min, value, text, note, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(member.id, kind, customId, atFromMinute(String(e.at)), int(e.amount_ml), int(e.left_min), int(e.right_min), num(e.value), text, e.note ? String(e.note).slice(0, 500) : null, source));
     // 食材リストは、書き出しの文が折り返しで切れて正しく分けられないことがあるので、頼まれたときだけ作る
     if (body.extract_foods && text && ['solids', 'snack', 'meal'].includes(kind)) {
       for (const f of [...new Set(text.split(/[、,，・\s]+/).map((x) => x.replace(/[！!。]+$/, '').trim()).filter((x) => x && x.length <= 20))].slice(0, 15)) {
@@ -54,12 +57,12 @@ export async function importBaby(env: Env, body: any) {
     const col = ['height_cm', 'weight_kg', 'head_cm', 'chest_cm', 'foot_cm'].find((k) => g[k] != null);
     if (!col || !/^\d{4}-\d{2}-\d{2}$/.test(String(g.date))) { skipped++; continue; }
     // created_at は測った日(タイムラインで取り込んだ時刻に並ばないように)
-    stmts.push(env.DB.prepare(`INSERT INTO growth_records (member_id, measured_on, ${col}, notes, created_at) VALUES (?, ?, ?, ?, ?)`).bind(member.id, g.date, Number(g[col]), GROWTH_NOTE, `${g.date} 03:00:00`));
+    stmts.push(env.DB.prepare(`INSERT INTO growth_records (member_id, measured_on, ${col}, notes, created_at) VALUES (?, ?, ?, ?, ?)`).bind(member.id, g.date, Number(g[col]), GROWTH_NOTE, `${g.date}T12:00:00+09:00`));
   }
   let diaries = 0;
   for (const d of Array.isArray(body.diaries) ? body.diaries : []) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(d.day)) || !d.body) continue;
-    const at = `${d.day} 12:00:00`;
+    const at = `${d.day}T21:00:00+09:00`;
     stmts.push(body.replace_diaries
       ? env.DB.prepare(`INSERT INTO baby_diary (member_id, day, body, updated_at) VALUES (?, ?, ?, ?)
           ON CONFLICT(member_id, day) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at WHERE baby_diary.updated_by IS NULL`).bind(member.id, d.day, String(d.body).slice(0, 5000), at)

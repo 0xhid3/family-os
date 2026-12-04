@@ -1,5 +1,6 @@
 import type { Env } from './types';
 import { resolveDept, ToolError } from './tools';
+import { eventTime } from './event-people';
 
 // 既存データ(Notion のページ、Grok のメモリーなど)の取り込み。
 // 形式は docs/import-format.md を参照。dry_run では書き込まずに、件数と問題点だけ返す。
@@ -82,8 +83,10 @@ export async function importData(env: Env, p: ImportPayload, dryRun: boolean): P
     if (d === undefined) return;
     const ids = (e.participants ?? []).map((n) => who(n, w)).filter((x): x is number => x != null);
     stmts.push(env.DB.prepare(
-      `INSERT INTO events (title, department_id, starts_at, ends_at, location, participant_ids, driver_id, notes, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(e.title, d, e.starts_at, e.ends_at ?? null, e.location ?? null, JSON.stringify(ids), who(e.driver, w), e.notes ?? null, p.source));
+      `INSERT INTO events (title, department_id, starts_at, ends_at, location, for_all, driver_id, notes, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(e.title, d, eventTime(e.starts_at) ?? e.starts_at, eventTime(e.ends_at), e.location ?? null, ids.length ? 0 : 1, who(e.driver, w), e.notes ?? null, p.source));
+    // 同じ batch(1つのトランザクション)の中なので、いちばん大きい id が今入れた予定
+    for (const id of new Set(ids)) stmts.push(env.DB.prepare(`INSERT INTO event_participants (event_id, member_id) SELECT max(id), ? FROM events`).bind(id));
     bump('events');
   });
 

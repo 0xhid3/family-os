@@ -16,6 +16,7 @@ import { notify, vapidKeys } from './notify';
 import { hiddenFeedGroups } from './prefs';
 import { handleLineApi } from './line-archive';
 import { demoAs, demoAsCookie, demoAvailable, demoCookie, demoEnv, demoFamily, demoMember, demoRequested, resetDemo } from './demo';
+import { atOf, nowAt, toAt } from './time';
 
 // 画面(Web)のログインと API。
 //
@@ -31,7 +32,7 @@ const COOKIE = 'fos_session';
 
 export async function createLoginLink(env: Env, origin: string, member: Member) {
   const code = newToken();
-  const expires = new Date(Date.now() + LINK_MINUTES * 60_000).toISOString();
+  const expires = atOf(Date.now() + LINK_MINUTES * 60_000);
   await env.DB.prepare(`INSERT INTO login_links (code_hash, member_id, expires_at) VALUES (?, ?, ?)`)
     .bind(await hashToken(code), member.id, expires).run();
   // openExternalBrowser=1: LINE で押すと、LINE の中の画面ではなく Safari などで開く(パスキーはそちらでしか使えない)
@@ -48,7 +49,7 @@ async function linkMember(env: Env, code: string): Promise<{ member: Member; has
   const row = await env.DB.prepare(
     `SELECT m.*, l.expires_at AS link_expires, l.used_at AS link_used FROM login_links l JOIN members m ON m.id = l.member_id WHERE l.code_hash = ?`,
   ).bind(hash).first<Member & { link_expires: string; link_used: string | null }>();
-  if (!row || row.link_used || row.link_expires < new Date().toISOString() || row.status !== 'active') return null;
+  if (!row || row.link_used || row.link_expires < nowAt() || row.status !== 'active') return null;
   return { member: row, hash };
 }
 
@@ -67,7 +68,7 @@ export async function handleLogin(req: Request, env: Env, code: string): Promise
 
   // 同時に押されても1回だけ通す
   const used = await env.DB.prepare(`UPDATE login_links SET used_at = ? WHERE code_hash = ? AND used_at IS NULL`)
-    .bind(new Date().toISOString(), found.hash).run();
+    .bind(nowAt(), found.hash).run();
   if (!used.meta.changes) return page('リンクが使えません', '<p>このリンクはすでに使われています。</p>', 410);
   // 使ったリンク(ログインのコード入り)を、通知の表に残さない
   await env.DB.prepare(`UPDATE notifications SET url = '#/' WHERE member_id = ? AND kind = 'login_link'`).bind(found.member.id).run();
@@ -80,7 +81,7 @@ export async function startSession(env: Env, memberId: number): Promise<string> 
   const sid = newToken();
   const expires = new Date(Date.now() + SESSION_DAYS * 86_400_000);
   await env.DB.prepare(`INSERT INTO sessions (id_hash, member_id, expires_at) VALUES (?, ?, ?)`)
-    .bind(await hashToken(sid), memberId, expires.toISOString()).run();
+    .bind(await hashToken(sid), memberId, atOf(expires.getTime())).run();
   return `${COOKIE}=${sid}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}`;
 }
 
@@ -89,7 +90,7 @@ export async function sessionMember(env: Env, req: Request): Promise<Member | nu
   if (!sid) return null;
   const m = await env.DB.prepare(
     `SELECT m.* FROM sessions s JOIN members m ON m.id = s.member_id WHERE s.id_hash = ? AND s.expires_at > ?`,
-  ).bind(await hashToken(sid), new Date().toISOString()).first<Member>();
+  ).bind(await hashToken(sid), nowAt()).first<Member>();
   return m && m.status === 'active' ? m : null;
 }
 
@@ -222,7 +223,7 @@ export async function handleApi(req: Request, realEnv: Env, path: string, exec?:
   }
   if (req.method === 'GET' && path === '/api/timeline') {
     const u = new URL(req.url);
-    return Response.json(await timeline(env, me, u.searchParams.get('kind') ?? 'all', u.searchParams.get('before')));
+    return Response.json(await timeline(env, me, u.searchParams.get('kind') ?? 'all', toAt(u.searchParams.get('before'))));
   }
 
   const m = path.match(/^\/api\/tools\/([a-z_]+)$/);
@@ -257,7 +258,7 @@ async function handleNotificationsApi(req: Request, env: Env, me: Member, path: 
   }
   if (req.method === 'POST' && path === '/api/notifications/read') {
     const body = (await req.json().catch(() => ({}))) as { ids?: unknown; all?: unknown };
-    const now = new Date().toISOString();
+    const now = nowAt();
     if (body.all) {
       await env.DB.prepare(`UPDATE notifications SET read_at = ? WHERE member_id = ? AND read_at IS NULL`).bind(now, me.id).run();
     } else if (Array.isArray(body.ids)) {
@@ -307,23 +308,17 @@ async function handlePushApi(req: Request, env: Env, me: Member, path: string): 
 
 // ───────── タイムライン ─────────
 // 各部門で起きたこと(タスクの追加・完了、予定、家族会議、申請、書類、ルール)を新しい順に並べる。
-// 時刻は UTC の ISO 8601 にそろえて返す(画面で日本時間に直す)。
+// 時刻はデータベースのまま(日本時間の RFC 3339。docs/db.md)返す。
 
 const TIMELINE_PAGE = 30;
-const ISO = (col: string) => `CASE WHEN ${col} LIKE '%T%' THEN ${col} ELSE replace(${col}, ' ', 'T') || 'Z' END`;
 const WHO = (col: string) => `(SELECT name FROM members WHERE id = ${col})`;
 
-// k は、データベースに入っているままの時刻。新しい順に並べるときと、前のページの続きから引くときに使う。
-// at(ISO に直したもの)で並べると索引が使えず、表を丸ごと読むことになるため。
-// 時刻の書き方は列ごとにそろっている。ほとんどは SQLite の 'YYYY-MM-DD HH:MM:SS'。下の列だけは ISO(Z 付き)で入る
-const ISO_KEYS = new Set(['t.completed_at', 'r.decided_at']);
-const ISO_KEY_MARK = '/*iso-key*/';
-
 // 列: type, id, at, dept, actor, title, d1〜d4(種類ごとの補足), k
+// k は at と同じ値の、並べる・続きから引くための列(at の名前のままだと、外側の WHERE が列の索引を使えないことがあるため、元の列をそのまま出す)
 const part = (type: string, id: string, at: string, dept: string, actor: string, title: string, d: string[], from: string) =>
-  `SELECT ${type} AS type, ${id} AS id, ${ISO(at)} AS at, ${dept} AS dept, ${actor} AS actor, ${title} AS title,
+  `SELECT ${type} AS type, ${id} AS id, ${at} AS at, ${dept} AS dept, ${actor} AS actor, ${title} AS title,
      ${d[0] ?? 'NULL'} AS d1, ${d[1] ?? 'NULL'} AS d2, ${d[2] ?? 'NULL'} AS d3, ${d[3] ?? 'NULL'} AS d4, ${d[4] ?? 'NULL'} AS d5,
-     ${at} AS k ${ISO_KEYS.has(at) ? ISO_KEY_MARK : ''} ${from}`;
+     ${at} AS k ${from}`;
 
 // 写真の投稿は、同じアルバム・同じ人・同じ分の写真を1つにまとめるので、まとめる前に読む範囲を分の単位で区切る(timeline の photoWindow)
 const PHOTO_WINDOW = '/*photo-window*/';
@@ -331,7 +326,7 @@ const PHOTO_WINDOW = '/*photo-window*/';
 const TIMELINE_PARTS: Record<string, string[]> = {
   tasks: [
     part(`'task_added'`, 't.id', 't.created_at', 't.department_id', WHO('t.created_by'), 't.title',
-      ['t.due_date', WHO('t.assignee_id'), 't.status', 't.source', 't.recurrence'], `FROM tasks t WHERE t.source IS NULL OR t.source NOT LIKE 'recurrence:%'`),
+      ['t.due_date', WHO('t.assignee_id'), 't.status', 't.source', 't.recurrence'], `FROM tasks t WHERE t.recurrence_of IS NULL`),
     // 繰り返しのタスクは、完了で次の回が自動で作られる(その回は「追加」としては出さず、完了のほうに「次の回」を添える)
     part(`'task_done'`, 't.id', 't.completed_at', 't.department_id', WHO('coalesce(t.completed_by, t.assignee_id)'), 't.title',
       ['t.due_date', WHO('t.assignee_id'), 't.status', 't.recurrence', WHO('t.created_by')], `FROM tasks t WHERE t.completed_at IS NOT NULL AND t.status = 'done'`),
@@ -457,14 +452,14 @@ async function timeline(env: Env, me: Member, kind: string, before: string | nul
     let sql = p;
     if (p.includes(PHOTO_WINDOW)) { sql = p.replace(PHOTO_WINDOW, 'AND p.created_at >= ? AND p.created_at < ?'); b.push(win!.floor, win!.ceil); }
     b.push(...binds);
-    if (before) { w.push('k < ?'); b.push(p.includes(ISO_KEY_MARK) ? before : sqliteTime(before)); }
+    if (before) { w.push('k < ?'); b.push(before); }
     return env.DB.prepare(`SELECT * FROM (${sql}) WHERE ${w.join(' AND ')} ORDER BY k DESC, id DESC LIMIT ${TIMELINE_PAGE}`).bind(...b);
   }));
   let rows = results.flatMap((r) => r.results as any[])
     .filter((r) => r.at)
     .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : b.id - a.id));
   // 写真の読む範囲より古い投稿は、このページに出さない(その間の写真の投稿を飛ばさないため)。次のページは範囲の端から
-  const floorAt = win?.full && win.floor ? `${win.floor.replace(' ', 'T')}:00Z` : null;
+  const floorAt = win?.full && win.floor ? `${win.floor}:00+09:00` : null;
   if (floorAt) rows = rows.filter((r) => r.at >= floorAt);
   rows = rows.slice(0, TIMELINE_PAGE);
   const next = rows.length === TIMELINE_PAGE ? rows[rows.length - 1].at : floorAt;
@@ -474,16 +469,10 @@ async function timeline(env: Env, me: Member, kind: string, before: string | nul
   return { items, next };
 }
 
-// ISO の時刻('YYYY-MM-DDTHH:MM:SS(.sss)Z')を、SQLite の書き方('YYYY-MM-DD HH:MM:SS')に直す。
-// 秒より細かいところは切り捨てる(at < before と k < この値は、同じ行を選ぶ)
-function sqliteTime(iso: string): string {
-  return iso.replace('T', ' ').replace(/Z$/, '').slice(0, 19);
-}
-
 // 写真の投稿をまとめる範囲。続きの位置から古いほうへ、写真のある分を TIMELINE_PAGE + 1 個たどる(索引で1件ずつ引くので、表は丸ごと読まない)。
-// floor はいちばん古い分('YYYY-MM-DD HH:MM')、ceil は続きの位置の分の終わり。full は、もっと古い写真が残っていること
+// floor はいちばん古い分('YYYY-MM-DDTHH:MM')、ceil は続きの位置の分の終わり(':60' はどの秒よりも後に並ぶ)。full は、もっと古い写真が残っていること
 async function photoWindow(env: Env, before: string | null): Promise<{ floor: string | null; ceil: string; full: boolean }> {
-  const ceil = before ? `${sqliteTime(before).slice(0, 16)}:60` : '9999';
+  const ceil = before ? `${before.slice(0, 16)}:60` : '9999';
   const hops = TIMELINE_PAGE + 1;
   const r = await env.DB.prepare(
     `WITH RECURSIVE hop(m, n) AS (

@@ -1,6 +1,6 @@
 // 離乳食の道具: 食材リスト(見本の一覧・食べた食材)、時期のガイド、カレンダー、月齢ごとのレポート、食べたもの記録の食材の登録、取り込み
 import type { Env, Member, ToolSpec } from './types';
-import { todayJST, addDays } from './time';
+import { todayJST, addDays, atFromMinute } from './time';
 import { ToolError, type Ctx, type Handler, requireParent, resolveMember, activeMembers, S, str, int } from './toolkit';
 import { CATALOG, CATEGORIES, STAGES, ALLERGENS, findCatalog, normFood, stageIndexForMonths, splitFoods, type CatalogFood, type CategoryKey } from './weaning-data';
 
@@ -331,7 +331,7 @@ export const weaningHandlers: Record<string, Handler> = {
       }
     }
     const recent = (await ctx.env.DB.prepare(
-      `SELECT id, kind, at, text, mood, note FROM baby_logs WHERE member_id = ? AND kind IN ('solids', 'snack', 'meal') ORDER BY at DESC, id DESC LIMIT 5`,
+      `SELECT id, kind, substr(at, 1, 16) AS at, text, mood, note FROM baby_logs WHERE member_id = ? AND kind IN ('solids', 'snack', 'meal') ORDER BY at DESC, id DESC LIMIT 5`,
     ).bind(m.id).all<any>()).results;
     const items = await mealItemsOf(ctx.env, recent.map((r) => r.id));
     const st = index != null ? STAGES[index] : null;
@@ -356,8 +356,8 @@ export const weaningHandlers: Record<string, Handler> = {
     const from = `${month}-01`, to = addDays(addMonths(from, 1), -1);
     const debut = await debutOn(ctx.env, m.id);
     const meals = (await ctx.env.DB.prepare(
-      `SELECT id, kind, at, text, mood, note FROM baby_logs WHERE member_id = ? AND kind IN ('solids', 'snack', 'meal') AND at >= ? AND at < ? ORDER BY at, id`,
-    ).bind(m.id, `${from}T00:00`, `${addDays(to, 1)}T00:00`).all<any>()).results;
+      `SELECT id, kind, substr(at, 1, 16) AS at, text, mood, note FROM baby_logs WHERE member_id = ? AND kind IN ('solids', 'snack', 'meal') AND at >= ? AND at < ? ORDER BY at, id`,
+    ).bind(m.id, atFromMinute(`${from}T00:00`), atFromMinute(`${addDays(to, 1)}T00:00`)).all<any>()).results;
     const items = await mealItemsOf(ctx.env, meals.map((r) => r.id));
     const firsts = (await ctx.env.DB.prepare(`SELECT food, first_on FROM baby_foods WHERE member_id = ? AND first_on BETWEEN ? AND ? ORDER BY first_on, id`).bind(m.id, from, to).all<{ food: string; first_on: string }>()).results;
     const days = [];

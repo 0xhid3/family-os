@@ -3,6 +3,7 @@ import { runRoutineNow } from './routine-runs';
 import type { Env, Member } from './types';
 import { notifySafe } from './notify';
 import { seal, unseal, boxReady, type Sealed } from './secret-box';
+import { sqlNow } from './time';
 
 // 保育園(ポピンズ)の「ポピンズメモリー」を読みに行く。
 //   1. 「ポピンズメモリーが送信されました」のメールが届いたら、読みに行く日誌として nursery_memories に入れる(queuePoppins)
@@ -175,7 +176,7 @@ export async function processPoppins(env: Env, loggedIn?: Jar): Promise<{ saved:
       const memo = r.day ? await openDay(host, jar, page, r.day) : page;
       const prefix = `nursery/poppins/${r.id}/`;
       await env.PHOTOS.put(`${prefix}index.html`, memo.html, { httpMetadata: { contentType: 'text/html; charset=utf-8' }, customMetadata: { url: memo.url, day: r.day ?? '' } });
-      await env.DB.prepare(`UPDATE nursery_memories SET status = 'saved', raw_key = ?, error = NULL, tries = tries + 1, fetched_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`).bind(prefix, r.id).run();
+      await env.DB.prepare(`UPDATE nursery_memories SET status = 'saved', raw_key = ?, error = NULL, tries = tries + 1, fetched_at = ${sqlNow()} WHERE id = ?`).bind(prefix, r.id).run();
       saved++;
       await queueImport(env, r, memo.html).catch((e) => console.error('nursery parse', e));
     } catch (e) {

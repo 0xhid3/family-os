@@ -2,7 +2,7 @@
 // 登録だけを LINE の家庭秘書・MCP・画面から行い、知らせるのは家族OSの cron(10分ごと)。
 // 知らせは画面のベルと Web Push で届く(LINE の push は使わない)。
 import type { ToolSpec } from './types';
-import { nowJST } from './time';
+import { minuteOf, nowAt, toAt } from './time';
 import { ToolError, type Handler, isParent, resolveMember, getRow, col, S, str, int } from './toolkit';
 
 const AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
@@ -34,9 +34,10 @@ export const reminderHandlers: Record<string, Handler> = {
   async add_reminder(ctx, a) {
     const text = String(a.text ?? '').trim().slice(0, 500);
     if (!text) throw new ToolError('text に知らせる文を入れてください');
-    const at = String(a.at ?? '').trim();
-    if (!AT.test(at)) throw new ToolError('at は日本時間の YYYY-MM-DDTHH:MM で渡してください');
-    if (at < nowJST().toISOString().slice(0, 16)) throw new ToolError(`${at} はもう過ぎています`);
+    const raw = String(a.at ?? '').trim();
+    const at = AT.test(raw) ? toAt(raw) : null;
+    if (!at) throw new ToolError('at は日本時間の YYYY-MM-DDTHH:MM で渡してください');
+    if (minuteOf(at) < minuteOf(nowAt())) throw new ToolError(`${raw} はもう過ぎています`);
     const names: unknown[] = Array.isArray(a.for) && a.for.length ? a.for : ['自分'];
     const ids: number[] = [];
     for (const n of names) { const m = await resolveMember(ctx, n); if (m && !ids.includes(m.id)) ids.push(m.id); }

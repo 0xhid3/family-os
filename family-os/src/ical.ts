@@ -1,3 +1,4 @@
+import { atOf } from './time';
 // iCal(.ics)の読み取り。Google カレンダーの「iCal 形式の非公開 URL」を想定。
 //   - 終日・時刻つき、TZID つき・UTC(Z)の時刻
 //   - 繰り返し(RRULE: DAILY・WEEKLY・MONTHLY・YEARLY、INTERVAL・COUNT・UNTIL・BYDAY・BYMONTHDAY)、EXDATE、個別に変えた回(RECURRENCE-ID)
@@ -41,7 +42,7 @@ function zonedToUtc(w: Wall, tz: string): number {
   }
 }
 
-const jst = (ms: number) => new Date(ms + 9 * 3600e3).toISOString().slice(0, 16);
+const jst = (ms: number) => atOf(ms);
 
 function parseWhen(p: Prop): { wall: Wall; allDay: boolean; tz: string; utc?: boolean } | null {
   const v = p.value.trim();

@@ -18,9 +18,10 @@
 //                     (保育園の予定の時間中と、丸1日記録がないときは知らせない)
 
 import type { Env } from './types';
-import { addDays, nowJST, todayJST } from './time';
+import { addDays, atFromMinute, nowJST, todayJST } from './time';
 import { holidayName } from './leisure';
 import { notify } from './notify';
+import { JOINS } from './event-people';
 
 const MILK = ['breast', 'formula', 'pumped'];
 const FOOD = ['solids', 'meal'];
@@ -129,8 +130,8 @@ export type Rhythm = {
 };
 
 async function loadEvents(env: Env, kidId: number, from: string, to: string): Promise<Ev[]> {
-  return (await env.DB.prepare(`SELECT kind, at FROM baby_logs WHERE member_id = ? AND at >= ? AND at < ? ORDER BY at, id`)
-    .bind(kidId, from, to).all<Ev>()).results;
+  return (await env.DB.prepare(`SELECT kind, substr(at, 1, 16) AS at FROM baby_logs WHERE member_id = ? AND at >= ? AND at < ? ORDER BY at, id`)
+    .bind(kidId, atFromMinute(from), atFromMinute(to)).all<Ev>()).results;
 }
 
 // 直近の記録に振られすぎないよう、「その日の時点で出した見立て」を直近14日ぶん平均する(移動平均)。
@@ -385,7 +386,7 @@ export async function runBabyNudges(env: Env): Promise<{ sent: number }> {
   const kids = (await env.DB.prepare(
     `SELECT m.id, m.name FROM members m WHERE m.status = 'active' AND m.role = 'child'
        AND EXISTS (SELECT 1 FROM baby_logs b WHERE b.member_id = m.id AND b.at >= ? AND b.at <= ?)`,
-  ).bind(since, nowAt).all<{ id: number; name: string }>()).results;
+  ).bind(atFromMinute(since), atFromMinute(nowAt)).all<{ id: number; name: string }>()).results;
   if (!kids.length) return { sent: 0 };
   const parents = (await env.DB.prepare(`SELECT id FROM members WHERE status = 'active' AND role = 'parent'`).all<{ id: number }>()).results.map((p) => p.id);
   let sent = 0;
@@ -393,8 +394,8 @@ export async function runBabyNudges(env: Env): Promise<{ sent: number }> {
     try {
       // 保育園にいる時間は知らせない
       const nursery = await env.DB.prepare(
-        `SELECT 1 FROM events WHERE kind = 'nursery' AND starts_at <= ? AND coalesce(ends_at, starts_at) > ? AND (participant_ids IS NULL OR EXISTS (SELECT 1 FROM json_each(events.participant_ids) WHERE value = ?)) LIMIT 1`,
-      ).bind(nowAt, nowAt, kid.id).first();
+        `SELECT 1 FROM events WHERE kind = 'nursery' AND starts_at <= ? AND coalesce(ends_at, starts_at) > ? AND ${JOINS('events')} LIMIT 1`,
+      ).bind(atFromMinute(nowAt), atFromMinute(nowAt), kid.id).first();
       if (nursery) continue;
       const { nudges } = await rhythmNow(env, kid.id, nowAt);
       // 時間帯が始まる15分前〜始まって15分まで

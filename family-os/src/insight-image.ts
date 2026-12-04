@@ -50,11 +50,12 @@ export async function ensureInsightImage(env: Env, row: { id: number; links: str
 
 // GET /api/insights/<id>/image
 export async function insightImage(env: Env, me: Member, id: number): Promise<Response> {
-  const row = await env.DB.prepare(`SELECT id, links, image_url, image_checked, image_key, audience, department_id, photo_ids FROM insights WHERE id = ?`).bind(id).first<any>();
+  const row = await env.DB.prepare(`SELECT id, links, image_url, image_checked, image_key, audience, department_id,
+    (SELECT photo_id FROM insight_photos WHERE insight_id = insights.id ORDER BY position LIMIT 1) AS first_photo FROM insights WHERE id = ?`).bind(id).first<any>();
   if (!row) return new Response('not found', { status: 404 });
   if (me.role !== 'parent' && (row.audience !== 'all' || row.department_id === 'finance')) return new Response('forbidden', { status: 403 });
   // アルバムの写真を付けた提案(思い出など)は、1枚目のサムネイル(なければ写真そのもの)を出す
-  const first = Number((JSON.parse(row.photo_ids || '[]') as number[])[0]);
+  const first = Number(row.first_photo ?? 0);
   if (first) {
     const p = await env.DB.prepare(`SELECT kind, r2_key, thumb_key, size FROM photos WHERE id = ? AND status = 'ready'`).bind(first).first<{ kind: string; r2_key: string; thumb_key: string | null; size: number }>();
     const key = p?.thumb_key ?? (p?.kind === 'image' && p.size <= 8 * 1024 * 1024 ? p.r2_key : null);

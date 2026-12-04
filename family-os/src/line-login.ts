@@ -24,6 +24,7 @@ import { hashToken, newToken } from './mcp';
 import { clientHash, crossSite, escapeHtml, page, readCookie, sessionMember } from './web';
 import { notifySafe } from './notify';
 import { brandInfo } from './brand';
+import { atOf, nowAt } from './time';
 
 const STATE_COOKIE = 'fos_line_state';
 const GRANT_COOKIE = 'fos_line_grant';
@@ -39,7 +40,7 @@ const authUrl = (env: Env) => (env.LINE_LOGIN_TEST_BASE?.startsWith('http://loca
 const apiUrl = (env: Env) => (env.LINE_LOGIN_TEST_BASE?.startsWith('http://localhost') ? env.LINE_LOGIN_TEST_BASE : 'https://api.line.me/oauth2/v2.1');
 
 const b64url = (buf: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const iso = (ms: number) => new Date(ms).toISOString();
+const iso = (ms: number) => atOf(ms);
 const cookie = (name: string, value: string, maxAge: number, path = '/') => `${name}=${value}; Path=${path}; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
 
 export type Grant = { id: number; member_id: number; purpose: 'setup' | 'recover'; status: 'waiting' | 'ready'; auto_ready_at: string | null; ready_until: string | null; expires_at: string };
@@ -48,7 +49,7 @@ export type Grant = { id: number; member_id: number; purpose: 'setup' | 'recover
 async function grantOf(env: Env, req: Request): Promise<(Grant & { name: string }) | null> {
   const raw = readCookie(req, GRANT_COOKIE);
   if (!raw) return null;
-  const now = new Date().toISOString();
+  const now = nowAt();
   const g = await env.DB.prepare(
     `SELECT g.*, m.name FROM line_grants g JOIN members m ON m.id = g.member_id WHERE g.id_hash = ? AND g.expires_at > ? AND m.status = 'active'`,
   ).bind(await hashToken(raw), now).first<Grant & { name: string }>();
@@ -64,7 +65,7 @@ async function grantOf(env: Env, req: Request): Promise<(Grant & { name: string 
 // パスキーを作ってよい人(src/passkey.ts の登録で使う)。使えるようになった許可だけ
 export async function grantMember(env: Env, req: Request): Promise<{ member: Member; grantId: number; purpose: Grant['purpose'] } | null> {
   const g = await grantOf(env, req);
-  if (!g || g.status !== 'ready' || (g.ready_until && g.ready_until < new Date().toISOString())) return null;
+  if (!g || g.status !== 'ready' || (g.ready_until && g.ready_until < nowAt())) return null;
   const m = await env.DB.prepare(`SELECT * FROM members WHERE id = ? AND status = 'active'`).bind(g.member_id).first<Member>();
   return m ? { member: m, grantId: g.id, purpose: g.purpose } : null;
 }
@@ -120,7 +121,7 @@ export async function handleLineAuth(req: Request, env: Env, path: string): Prom
       if (!me) return fail('ログインしていません', 'LINE を結び付けるには、先にログインしてください。', 401);
       memberId = me.id;
     } else {
-      const now = new Date().toISOString();
+      const now = nowAt();
       await env.DB.prepare(`DELETE FROM line_auth WHERE expires_at < ?`).bind(now).run();
       const open = await env.DB.prepare(`SELECT count(*) AS n, sum(CASE WHEN ip_hash = ? THEN 1 ELSE 0 END) AS mine FROM line_auth WHERE expires_at > ?`)
         .bind(ip, now).first<{ n: number; mine: number | null }>();
@@ -145,7 +146,7 @@ export async function handleLineAuth(req: Request, env: Env, path: string): Prom
     // ほかの人のブラウザで始めたログインを、この端末で終わらせない(ログインの CSRF)
     if (!state || readCookie(req, STATE_COOKIE) !== state) return withCookie(fail('LINE ログインをやり直してください', 'ログインを始めた画面と、戻ってきた画面がちがいます。もう一度はじめから試してください。'), clear);
     const row = await env.DB.prepare(`DELETE FROM line_auth WHERE state_hash = ? AND expires_at > ? RETURNING *`)
-      .bind(await hashToken(state), new Date().toISOString()).first<{ nonce: string; verifier: string; mode: 'enter' | 'link'; member_id: number | null }>();
+      .bind(await hashToken(state), nowAt()).first<{ nonce: string; verifier: string; mode: 'enter' | 'link'; member_id: number | null }>();
     if (!row) return withCookie(fail('LINE ログインをやり直してください', '時間が過ぎたか、すでに使われています。もう一度はじめから試してください。'), clear);
     const code = url.searchParams.get('code');
     if (!code) return withCookie(fail('LINE ログインをやめました', 'LINE での同意がされませんでした。'), clear);
@@ -249,7 +250,7 @@ async function enter(env: Env, who: { sub: string; name: string }): Promise<Resp
 export async function handleLineRecoveryApi(req: Request, env: Env, me: Member, path: string): Promise<Response | null> {
   if (path !== '/api/line-recovery') return null;
   if (me.role !== 'parent') return Response.json({ error: '入り直しを承認できるのは親だけです' }, { status: 403 });
-  const now = new Date().toISOString();
+  const now = nowAt();
   if (req.method === 'GET') {
     const rows = (await env.DB.prepare(
       `SELECT g.id, g.member_id, m.name, g.created_at, g.auto_ready_at, g.expires_at FROM line_grants g JOIN members m ON m.id = g.member_id

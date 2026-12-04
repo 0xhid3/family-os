@@ -2,6 +2,7 @@
 // 状態と返事を付けるのは管理者。管理者(と Claude Code などの開発の道具)は list_feature_requests で一覧を読んで対応する。
 import type { ToolSpec } from './types';
 import { ToolError, type Handler, requireAdmin, isAdmin, getRow, update, col, S, str, int } from './toolkit';
+import { nowAt } from './time';
 
 export const FR_STATUS: Record<string, string> = { new: '受付', accepted: '対応する', doing: '対応中', done: '済み', declined: '見送り' };
 
@@ -50,7 +51,7 @@ export const featureRequestHandlers: Record<string, Handler> = {
   async update_feature_request(ctx, a) {
     requireAdmin(ctx, '機能改善のリクエストの対応');
     const row = await getRow(ctx.env, 'feature_requests', Number(a.id));
-    const f: Record<string, unknown> = { updated_at: new Date().toISOString().replace('T', ' ').slice(0, 19) };
+    const f: Record<string, unknown> = { updated_at: nowAt() };
     if (a.status) { if (!FR_STATUS[a.status]) throw new ToolError('status が違います'); f.status = a.status; }
     if (a.response !== undefined) f.response = a.response ? String(a.response).slice(0, 2000) : null;
     await update(ctx.env, 'feature_requests', row.id, f);

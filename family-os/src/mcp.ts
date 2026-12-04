@@ -1,6 +1,7 @@
 import type { Env, Member } from './types';
 import { agentRulesText } from './agent-target';
 import { runTool, toolSpecs, ToolError } from './tools';
+import { atOf, nowAt, sqlNow } from './time';
 
 // MCP(Model Context Protocol)の口。Streamable HTTP の最小の実装で、状態は持たない。
 // LINE と同じ道具を公開する。
@@ -166,7 +167,7 @@ async function logCall(env: Env, caller: Caller, memberId: number | null, tool: 
     const target = Number.isInteger(args.id) ? Number(args.id) : null;
     await env.DB.prepare(`INSERT INTO tool_calls (via, client, member_id, tool, target_id, ok, error, how) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
       .bind(caller.kind === 'delegate' ? 'delegate' : 'mcp', caller.kind === 'delegate' ? caller.client : null, memberId, tool, target, ok ? 1 : 0, error, how).run();
-    if (Math.random() < 0.01) await env.DB.prepare(`DELETE FROM tool_calls WHERE at < datetime('now', '-180 days')`).run();
+    if (Math.random() < 0.01) await env.DB.prepare(`DELETE FROM tool_calls WHERE at < ${sqlNow('-180 days')}`).run();
   } catch (e) {
     console.error('tool call log failed', e);
   }
@@ -193,7 +194,7 @@ async function delegateMember(env: Env, caller: Extract<Caller, { kind: 'delegat
   if (runToken) {
     const m = await env.DB.prepare(
       `SELECT m.* FROM agent_runs r JOIN members m ON m.id = r.member_id WHERE r.token_hash = ? AND r.expires_at > ? AND m.status = 'active'`,
-    ).bind(await hashToken(String(runToken)), new Date().toISOString()).first<Member>();
+    ).bind(await hashToken(String(runToken)), nowAt()).first<Member>();
     return check(m, 'run', 'run_token が正しくないか、期限が切れています(依頼から6時間)');
   }
   if (caller.identity === 'line') return { error: 'LINE の発言なら line_user_id(発言者の userId)、家族OSからの依頼なら run_token を入れてください' };
@@ -211,11 +212,11 @@ export async function issueRunToken(env: Env, memberName: string | null, purpose
   const m = await env.DB.prepare(`SELECT id FROM members WHERE name = ? AND status = 'active'`).bind(memberName).first<{ id: number }>();
   if (!m) return null;
   const token = newToken();
-  const now = new Date().toISOString();
+  const now = nowAt();
   await env.DB.batch([
     env.DB.prepare(`DELETE FROM agent_runs WHERE expires_at < ?`).bind(now),
     env.DB.prepare(`INSERT INTO agent_runs (token_hash, member_id, purpose, expires_at) VALUES (?, ?, ?, ?)`)
-      .bind(await hashToken(token), m.id, purpose, new Date(Date.now() + 6 * 3600_000).toISOString()),
+      .bind(await hashToken(token), m.id, purpose, atOf(Date.now() + 6 * 3600_000)),
   ]);
   return token;
 }
@@ -247,7 +248,7 @@ export async function setClientIdentity(env: Env, a: { client?: string; identity
   const r = await env.DB.prepare(`UPDATE mcp_clients SET identity = ? WHERE name = ?`).bind(a.identity, a.client).run();
   if (!r.meta.changes) throw new ToolError(`代理のトークン「${a.client}」がありません`);
   const recent = (await env.DB.prepare(
-    `SELECT how, count(*) AS n FROM tool_calls WHERE via = 'delegate' AND client = ? AND at >= datetime('now', '-7 days') GROUP BY how`,
+    `SELECT how, count(*) AS n FROM tool_calls WHERE via = 'delegate' AND client = ? AND at >= ${sqlNow('-7 days')} GROUP BY how`,
   ).bind(a.client).all<{ how: string | null; n: number }>()).results;
   return { client: a.client, identity: a.identity, last_7_days: Object.fromEntries(recent.map((x) => [x.how ?? '(記録なし)', x.n])) };
 }

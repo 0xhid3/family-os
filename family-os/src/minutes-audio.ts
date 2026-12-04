@@ -1,6 +1,6 @@
 import type { Env, Member, ToolSpec } from './types';
 import { familyProfile, requireParent, ToolError, type Handler } from './toolkit';
-import { describeNow } from './time';
+import { describeNow, sqlNow } from './time';
 import { crossSite } from './web';
 import { agentTarget, postToAgent } from './agent-target';
 
@@ -73,7 +73,7 @@ export async function handleMinutesAudioApi(req: Request, env: Env, me: Member, 
       return Response.json({ waiting: true, id: row!.id });
     } catch (e) {
       console.error('minutes draft webhook failed', e);
-      await env.DB.prepare(`UPDATE minutes_drafts SET status = 'failed', updated_at = datetime('now') WHERE id = ?`).bind(row!.id).run();
+      await env.DB.prepare(`UPDATE minutes_drafts SET status = 'failed', updated_at = ${sqlNow()} WHERE id = ?`).bind(row!.id).run();
     }
   }
   const user = `文字起こし:\n${transcript}`;
@@ -166,7 +166,7 @@ export const minutesDraftToolSpecs: ToolSpec[] = [{
 export const minutesDraftHandlers: Record<string, Handler> = {
   async submit_minutes_draft(ctx, a) {
     requireParent(ctx, '議事録の下書き');
-    const r = await ctx.env.DB.prepare(`UPDATE minutes_drafts SET status = 'ready', draft = ?, updated_at = datetime('now') WHERE id = ? AND status <> 'ready' RETURNING id`)
+    const r = await ctx.env.DB.prepare(`UPDATE minutes_drafts SET status = 'ready', draft = ?, updated_at = ${sqlNow()} WHERE id = ? AND status <> 'ready' RETURNING id`)
       .bind(JSON.stringify(normalizeDraft(a ?? {})), Number(a?.id)).first<{ id: number }>();
     if (!r) throw new ToolError('この下書きの依頼は見つからないか、もう返してあります');
     return { ok: true, id: r.id };

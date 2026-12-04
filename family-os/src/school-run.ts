@@ -8,7 +8,8 @@
 import { EmailMessage } from 'cloudflare:email';
 import type { Env, Member } from './types';
 import { ToolError, type Ctx, type Handler, requireParent, resolveMember, S, str, int } from './toolkit';
-import { addDays, dayAfter, todayJST, weekdayOf } from './time';
+import { addDays, atFromMinute, dayAfter, sqlNow, toAt, todayJST, weekdayOf } from './time';
+import { LISTED, setParticipants } from './event-people';
 import { notifySafe } from './notify';
 import { brandInfo } from './brand';
 
@@ -68,7 +69,8 @@ export async function refreshRuns(env: Env, nurseryId: number): Promise<{ dropof
   const s = await runSettings(env);
   const date = String(n.starts_at).slice(0, 10);
   const start = String(n.starts_at).slice(11, 16), end = String(n.ends_at ?? '').slice(11, 16);
-  const child = (JSON.parse(n.participant_ids || '[]') as number[])[0];
+  const people = (await env.DB.prepare(`SELECT member_id FROM event_participants WHERE event_id = ? ORDER BY member_id`).bind(nurseryId).all<{ member_id: number }>()).results.map((r) => r.member_id);
+  const child = people[0];
   const childName = child ? (await env.DB.prepare(`SELECT name FROM members WHERE id = ?`).bind(child).first<{ name: string }>())?.name : null;
   const out = { dropoff: 0, pickup: 0 };
   for (const kind of ['dropoff', 'pickup'] as RunKind[]) {
@@ -76,18 +78,21 @@ export async function refreshRuns(env: Env, nurseryId: number): Promise<{ dropof
     const existing = await env.DB.prepare(`SELECT id FROM events WHERE parent_event_id = ? AND kind = ?`).bind(nurseryId, kind).first<{ id: number }>();
     if (!base) { if (existing) await env.DB.prepare(`DELETE FROM events WHERE id = ?`).bind(existing.id).run(); continue; }
     const at = toMin(base);
-    const startsAt = `${date}T${fromMin(Math.max(0, at - s.lead))}`, endsAt = `${date}T${fromMin(at)}`;
+    const startsAt = atFromMinute(`${date}T${fromMin(Math.max(0, at - s.lead))}`), endsAt = atFromMinute(`${date}T${fromMin(at)}`);
     const title = `${RUN_TITLE[kind]}${childName ? `(${childName})` : ''}`;
     if (existing) {
-      await env.DB.prepare(`UPDATE events SET title = ?, starts_at = ?, ends_at = ?, location = ?, participant_ids = ? WHERE id = ?`)
-        .bind(title, startsAt, endsAt, n.location, n.participant_ids, existing.id).run();
+      await env.DB.batch([
+        env.DB.prepare(`UPDATE events SET title = ?, starts_at = ?, ends_at = ?, location = ? WHERE id = ?`).bind(title, startsAt, endsAt, n.location, existing.id),
+        ...setParticipants(env, existing.id, people),
+      ]);
       out[kind] = existing.id;
     } else {
       const driver = driverFor(s, kind, date);
       const r = await env.DB.prepare(
-        `INSERT INTO events (title, department_id, starts_at, ends_at, location, participant_ids, driver_id, notes, source, created_by, kind, parent_event_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'school_run', ?, ?, ?) RETURNING id`,
-      ).bind(title, n.department_id, startsAt, endsAt, n.location, n.participant_ids, driver, n.created_by, kind, nurseryId).first<{ id: number }>();
+        `INSERT INTO events (title, department_id, starts_at, ends_at, location, driver_id, notes, source, created_by, kind, parent_event_id)
+         VALUES (?, ?, ?, ?, ?, ?, NULL, 'school_run', ?, ?, ?) RETURNING id`,
+      ).bind(title, n.department_id, startsAt, endsAt, n.location, driver, n.created_by, kind, nurseryId).first<{ id: number }>();
+      await env.DB.batch(setParticipants(env, r!.id, people));
       out[kind] = r!.id;
     }
   }
@@ -121,8 +126,8 @@ const b64 = (s: string) => {
   return btoa(bin).replace(/.{76}/g, '$&\r\n');
 };
 const header = (s: string) => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${b64(s).replace(/\r\n/g, '')}?=`);
-// 日本時間の YYYY-MM-DDTHH:MM を、iCalendar の UTC(YYYYMMDDTHHMMSSZ)に
-const icsTime = (jst: string) => new Date(`${jst}:00+09:00`).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+// 予定の時刻(日本時間の RFC 3339)を、iCalendar の UTC(YYYYMMDDTHHMMSSZ)に
+const icsTime = (at: string) => new Date(toAt(at) ?? at).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
 const fold = (line: string) => { const out: string[] = []; let rest = line; while (new TextEncoder().encode(rest).length > 73) { let cut = 60; while (new TextEncoder().encode(rest.slice(0, cut)).length > 73) cut--; out.push(rest.slice(0, cut)); rest = ' ' + rest.slice(cut); } out.push(rest); return out.join('\r\n'); };
 
 function buildInvite(o: { name: string; from: string; to: string; uid: string; seq: number; method: 'REQUEST' | 'CANCEL'; title: string; starts: string; ends: string }) {
@@ -173,7 +178,7 @@ export async function syncRunInvites(env: Env): Promise<{ sent: number; cancelle
   const result = { sent: 0, cancelled: 0, failed: 0 };
   const errors: string[] = [];
   let budget = MAX_SENDS;
-  const retryOk = (r: { updated_at: string }) => Date.parse(`${r.updated_at.replace(' ', 'T')}Z`) < Date.now() - RETRY_HOURS * 3600_000;
+  const retryOk = (r: { updated_at: string }) => Date.parse(r.updated_at) < Date.now() - RETRY_HOURS * 3600_000;
 
   const send = async (method: 'REQUEST' | 'CANCEL', d: { event_id: number; email: string; starts: string; ends: string }, seq: number) => {
     budget--;
@@ -181,7 +186,7 @@ export async function syncRunInvites(env: Env): Promise<{ sent: number; cancelle
     try {
       await env.MAILER!.send(new EmailMessage(from, d.email, raw));
       await env.DB.prepare(
-        `INSERT INTO event_invites (event_id, email, sequence, starts_at, ends_at, status, last_error, updated_at) VALUES (?, ?, ?, ?, ?, ?, NULL, datetime('now'))
+        `INSERT INTO event_invites (event_id, email, sequence, starts_at, ends_at, status, last_error, updated_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ${sqlNow()})
          ON CONFLICT(event_id, email) DO UPDATE SET sequence = excluded.sequence, starts_at = excluded.starts_at, ends_at = excluded.ends_at, status = excluded.status, last_error = NULL, updated_at = excluded.updated_at`,
       ).bind(d.event_id, d.email, seq, d.starts, d.ends, method === 'CANCEL' ? 'cancelled' : 'sent').run();
       if (method === 'CANCEL') result.cancelled++; else result.sent++;
@@ -189,7 +194,7 @@ export async function syncRunInvites(env: Env): Promise<{ sent: number; cancelle
       const msg = `${(e as { code?: string }).code ?? ''} ${String((e as Error).message ?? e)}`.trim().slice(0, 300);
       errors.push(msg);
       await env.DB.prepare(
-        `INSERT INTO event_invites (event_id, email, sequence, starts_at, ends_at, status, last_error, updated_at) VALUES (?, ?, ?, ?, ?, 'failed', ?, datetime('now'))
+        `INSERT INTO event_invites (event_id, email, sequence, starts_at, ends_at, status, last_error, updated_at) VALUES (?, ?, ?, ?, ?, 'failed', ?, ${sqlNow()})
          ON CONFLICT(event_id, email) DO UPDATE SET status = CASE WHEN event_invites.status = 'sent' THEN 'sent' ELSE 'failed' END, last_error = excluded.last_error, updated_at = excluded.updated_at`,
       ).bind(d.event_id, d.email, seq, d.starts, d.ends, msg).run();
       result.failed++;
@@ -288,7 +293,7 @@ export const schoolRunHandlers: Record<string, Handler> = {
     for (const d of a.days as { date: string; start?: string; end?: string; off?: boolean }[]) {
       const date = okDate(d.date);
       const existing = await ctx.env.DB.prepare(
-        `SELECT id FROM events WHERE kind = 'nursery' AND starts_at >= ? AND starts_at < ? AND EXISTS (SELECT 1 FROM json_each(events.participant_ids) WHERE value = ?)`,
+        `SELECT id FROM events WHERE kind = 'nursery' AND starts_at >= ? AND starts_at < ? AND ${LISTED('events')}`,
       ).bind(date, dayAfter(date), child.id).first<{ id: number }>();
       if (d.off) {
         if (existing) await ctx.env.DB.batch([
@@ -300,15 +305,16 @@ export const schoolRunHandlers: Record<string, Handler> = {
       }
       if (!d.start || !d.end) throw new ToolError(`${date} の登園(start)とお迎え(end)の時刻を入れてください`);
       if (toMin(d.end) <= toMin(d.start)) throw new ToolError(`${date} のお迎えの時刻が登園より前になっています`);
-      const startsAt = `${date}T${fromMin(toMin(d.start))}`, endsAt = `${date}T${fromMin(toMin(d.end))}`;
+      const startsAt = atFromMinute(`${date}T${fromMin(toMin(d.start))}`), endsAt = atFromMinute(`${date}T${fromMin(toMin(d.end))}`);
       let id = existing?.id;
       if (id) {
         await ctx.env.DB.prepare(`UPDATE events SET title = ?, starts_at = ?, ends_at = ?, location = COALESCE(?, location) WHERE id = ?`).bind(title, startsAt, endsAt, a.place ?? null, id).run();
       } else {
         id = (await ctx.env.DB.prepare(
-          `INSERT INTO events (title, department_id, starts_at, ends_at, location, participant_ids, notes, source, created_by, kind)
-           VALUES (?, 'learning', ?, ?, ?, ?, NULL, 'nursery', ?, 'nursery') RETURNING id`,
-        ).bind(title, startsAt, endsAt, a.place ?? null, JSON.stringify([child.id]), ctx.me.id).first<{ id: number }>())!.id;
+          `INSERT INTO events (title, department_id, starts_at, ends_at, location, notes, source, created_by, kind)
+           VALUES (?, 'learning', ?, ?, ?, NULL, 'nursery', ?, 'nursery') RETURNING id`,
+        ).bind(title, startsAt, endsAt, a.place ?? null, ctx.me.id).first<{ id: number }>())!.id;
+        await ctx.env.DB.batch(setParticipants(ctx.env, id, [child.id]));
       }
       const runs = await refreshRuns(ctx.env, id);
       const drivers = (await ctx.env.DB.prepare(`SELECT e.kind, e.starts_at, m.name FROM events e LEFT JOIN members m ON m.id = e.driver_id WHERE e.id IN (?, ?)`).bind(runs.dropoff, runs.pickup).all<{ kind: string; starts_at: string; name: string | null }>()).results;

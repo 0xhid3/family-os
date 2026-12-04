@@ -1,6 +1,6 @@
 // 育児記録の道具: 授乳・睡眠・排泄・体調・ケア・成長の記録、1日の流れ、週のまとめ、育児日記(離乳食の食材リストなどは weaning.ts)
 import type { Member, ToolSpec } from './types';
-import { addDays, todayJST, nowJST } from './time';
+import { addDays, atFromMinute, nowJST, sqlNow, todayJST } from './time';
 import { ToolError, type Ctx, type Handler, requireParent, update, getRow, S, str, int } from './toolkit';
 import { rhythmNow, rhythmOf, range, span, type Win } from './baby-rhythm';
 import { babyMember, MEAL_KINDS, MOOD, mealItemsFrom, mealItemsOf, mealText, recordMeal, resolveMood } from './weaning';
@@ -36,8 +36,17 @@ export const BABY_KINDS: Record<string, { label: string; group: string; aliases?
 const GROWTH_KINDS: Record<string, string> = { 身長: 'height_cm', 体重: 'weight_kg', 頭囲: 'head_cm', 胸囲: 'chest_cm', 足サイズ: 'foot_cm', 足: 'foot_cm' };
 const FEED_KINDS = ['breast', 'formula', 'pumped', 'solids', 'snack', 'meal', 'drink'];
 
+// 育児の記録は、コードの中では分までの日本時間('YYYY-MM-DDTHH:MM')で扱い、DB との出入りで形を変える
+// (読むときは AT_MIN で頭の16文字、書く・比べるときは atFromMinute)
 const nowAt = () => nowJST().toISOString().slice(0, 16);
 const AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
+export const AT_MIN = (col: string) => `substr(${col}, 1, 16)`;
+// 自分で作った種類は、DB では kind = 'custom' と custom_kind_id。画面と AI には 'custom:<id>' で見せる
+export const KIND_OUT = (p = '') => `CASE WHEN ${p}kind = 'custom' THEN 'custom:' || ${p}custom_kind_id ELSE ${p}kind END`;
+export function kindCols(kind: string): [string, number | null] {
+  const m = /^custom:(\d+)$/.exec(kind);
+  return m ? ['custom', Number(m[1])] : [kind, null];
+}
 
 // 生まれてからの年齢(その日の時点。例: 1歳2か月27日)
 export function ageOnDay(birth: string, day: string): string {
@@ -96,10 +105,10 @@ function clipToDay(iv: Interval[], day: string): [number, number][] {
 
 async function eventsBetween(ctx: Ctx, memberId: number, from: string, to: string) {
   return (await ctx.env.DB.prepare(
-    `SELECT b.id, b.kind, b.at, b.amount_ml, b.left_min, b.right_min, b.value, b.text, b.note, b.mood, (SELECT name FROM members WHERE id = b.created_by) AS by,
-       (SELECT label FROM baby_kinds WHERE 'custom:' || id = b.kind) AS custom_label
+    `SELECT b.id, ${KIND_OUT('b.')} AS kind, ${AT_MIN('b.at')} AS at, b.amount_ml, b.left_min, b.right_min, b.value, b.text, b.note, b.mood, (SELECT name FROM members WHERE id = b.created_by) AS by,
+       (SELECT label FROM baby_kinds WHERE id = b.custom_kind_id) AS custom_label
      FROM baby_logs b WHERE b.member_id = ? AND b.at >= ? AND b.at < ? ORDER BY b.at, b.id`,
-  ).bind(memberId, from, to).all<any>()).results;
+  ).bind(memberId, atFromMinute(from), atFromMinute(to)).all<any>()).results;
 }
 
 function daySummary(day: string, events: any[], intervals: Interval[]) {
@@ -183,16 +192,18 @@ export const babyHandlers: Record<string, Handler> = {
         .bind(m.id, at.slice(0, 10), Math.round(v * 10) / 10, a.note ?? null, ctx.me.id).run();
       return { ok: true, growth: k.label, value: v };
     }
-    const amount = numOrNull(a.amount_ml, 1, 2000, '量');
-    const left = numOrNull(a.left_min, 0, 180, '左の分'), right = numOrNull(a.right_min, 0, 180, '右の分');
+    // 量と分は整数の列(小数は四捨五入)
+    const int0 = (n: number | null) => (n == null ? null : Math.round(n));
+    const amount = int0(numOrNull(a.amount_ml, 1, 2000, '量'));
+    const left = int0(numOrNull(a.left_min, 0, 180, '左の分')), right = int0(numOrNull(a.right_min, 0, 180, '右の分'));
     const value = k.kind === 'temp' ? numOrNull(a.value, 33, 43, '体温') : numOrNull(a.value, -1e6, 1e6, '値');
     const isMeal = MEAL_KINDS.includes(k.kind);
     const items = isMeal ? mealItemsFrom(a.items, a.text) : [];
     const text = a.text ? String(a.text).trim().slice(0, 300) : items.length ? mealText(items).slice(0, 300) : null;
     const mood = isMeal ? resolveMood(a.mood) : null;
     const r = await ctx.env.DB.prepare(
-      `INSERT INTO baby_logs (member_id, kind, at, amount_ml, left_min, right_min, value, text, note, mood, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-    ).bind(m.id, k.kind, at, amount, left, right, value, text, a.note ? String(a.note).slice(0, 500) : null, mood, ctx.me.id).first<{ id: number }>();
+      `INSERT INTO baby_logs (member_id, kind, custom_kind_id, at, amount_ml, left_min, right_min, value, text, note, mood, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+    ).bind(m.id, ...kindCols(k.kind), atFromMinute(at), amount, left, right, value, text, a.note ? String(a.note).slice(0, 500) : null, mood, ctx.me.id).first<{ id: number }>();
     // 食べたものの食材を食材リストに足す(見本の一覧かその子の食材リストにあるものだけ。分からない言葉は返して確かめる)
     const meal = items.length ? await recordMeal(ctx.env, m.id, r!.id, items, at.slice(0, 10)) : null;
     return {
@@ -224,8 +235,8 @@ export const babyHandlers: Record<string, Handler> = {
     for (const e of inDay) if (items.has(e.id)) e.items = items.get(e.id);
     const diary = await ctx.env.DB.prepare(`SELECT body, photo_id, (SELECT name FROM members WHERE id = updated_by) AS by FROM baby_diary WHERE member_id = ? AND day = ?`).bind(m.id, day).first();
     const lastFeed = await ctx.env.DB.prepare(
-      `SELECT kind, at FROM baby_logs WHERE member_id = ? AND kind IN (${FEED_KINDS.map(() => '?').join(',')}) AND at <= ? ORDER BY at DESC LIMIT 1`,
-    ).bind(m.id, ...FEED_KINDS, now).first<{ kind: string; at: string }>();
+      `SELECT kind, ${AT_MIN('at')} AS at FROM baby_logs WHERE member_id = ? AND kind IN (${FEED_KINDS.map(() => '?').join(',')}) AND at <= ? ORDER BY at DESC LIMIT 1`,
+    ).bind(m.id, ...FEED_KINDS, atFromMinute(now)).first<{ kind: string; at: string }>();
     const ongoing = intervals.find((i) => i.ongoing);
     return {
       member: m.name, date: day, age: m.birth_date ? ageOnDay(m.birth_date, day) : null,
@@ -285,8 +296,9 @@ export const babyHandlers: Record<string, Handler> = {
       return { ok: true, deleted: true };
     }
     const f: Record<string, unknown> = {};
-    if (a.at !== undefined) { const at = String(a.at).slice(0, 16); if (!AT.test(at)) throw new ToolError('日時は YYYY-MM-DDTHH:MM で'); f.at = at; }
-    for (const k of ['amount_ml', 'left_min', 'right_min', 'value', 'text', 'note']) if (a[k] !== undefined) f[k] = a[k] === '' ? null : a[k];
+    if (a.at !== undefined) { const at = String(a.at).slice(0, 16); if (!AT.test(at)) throw new ToolError('日時は YYYY-MM-DDTHH:MM で'); f.at = atFromMinute(at); }
+    for (const k of ['amount_ml', 'left_min', 'right_min']) if (a[k] !== undefined) f[k] = a[k] === '' || a[k] == null ? null : Math.round(numOrNull(a[k], 0, 2000, k)!);
+    for (const k of ['value', 'text', 'note']) if (a[k] !== undefined) f[k] = a[k] === '' ? null : a[k];
     const isMeal = MEAL_KINDS.includes(cur.kind);
     if (isMeal && a.mood !== undefined) f.mood = a.mood === '' ? null : resolveMood(a.mood);
     const items = isMeal && (a.items !== undefined || a.text !== undefined) ? mealItemsFrom(a.items, a.text) : null;
@@ -309,7 +321,7 @@ export const babyHandlers: Record<string, Handler> = {
     const body = a.body !== undefined ? (String(a.body).trim().slice(0, 5000) || null) : cur?.body ?? null;
     const photo = a.photo_id !== undefined ? a.photo_id || null : cur?.photo_id ?? null;
     await ctx.env.DB.prepare(
-      `INSERT INTO baby_diary (member_id, day, body, photo_id, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, datetime('now'))
+      `INSERT INTO baby_diary (member_id, day, body, photo_id, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ${sqlNow()})
        ON CONFLICT(member_id, day) DO UPDATE SET body = excluded.body, photo_id = excluded.photo_id, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
     ).bind(m.id, day, body, photo, ctx.me.id).run();
     return { ok: true, date: day };

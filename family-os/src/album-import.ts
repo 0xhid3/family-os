@@ -7,11 +7,12 @@
 // アルバムと写真の作成日時は思い出の日(event_date)にする。
 import type { Env } from './types';
 import { ToolError } from './tools';
+import { sqlNow, toAt } from './time';
 
 const MAX_ORIGINAL = 95 * 1024 * 1024;
 const MAX_THUMB = 2 * 1024 * 1024;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const stamp = (d: string) => `${d} 03:00:00`;   // 日本時間の正午
+const stamp = (d: string) => `${d}T12:00:00+09:00`;   // 日本時間の正午
 
 async function memberId(env: Env, name: unknown) {
   const m = await env.DB.prepare(`SELECT id FROM members WHERE name = ? AND status = 'active'`).bind(String(name ?? '')).first<{ id: number }>();
@@ -31,7 +32,7 @@ export async function albumImport(req: Request, env: Env, path: string): Promise
     if (!album) {
       const at = date ? stamp(date) : null;
       album = await env.DB.prepare(
-        `INSERT INTO albums (title, description, event_date, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, coalesce(?, datetime('now')), coalesce(?, datetime('now'))) RETURNING id`,
+        `INSERT INTO albums (title, description, event_date, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, coalesce(?, ${sqlNow()}), coalesce(?, ${sqlNow()})) RETURNING id`,
       ).bind(title, b.description ? String(b.description).slice(0, 1000) : null, date, who, at, at).first<{ id: number }>();
     }
     const files = (await env.DB.prepare(`SELECT id, file_name, status, thumb_key IS NOT NULL AS has_thumb FROM photos WHERE album_id = ?`).bind(album!.id).all()).results;
@@ -48,10 +49,10 @@ export async function albumImport(req: Request, env: Env, path: string): Promise
     const ext = (String(b.file_name ?? '').match(/\.[a-z0-9]{2,5}$/i)?.[0] ?? '').toLowerCase();
     const key = `albums/${album.id}/${crypto.randomUUID()}/original${ext}`;
     const int = (v: unknown) => (Number.isFinite(Number(v)) && v != null ? Math.round(Number(v)) : null);
-    const taken = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(String(b.taken_at)) ? String(b.taken_at) : null;
+    const taken = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(String(b.taken_at)) ? toAt(b.taken_at) : null;
     const r = await env.DB.prepare(
       `INSERT INTO photos (album_id, r2_key, kind, content_type, size, width, height, file_name, taken_at, uploaded_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, coalesce(?, datetime('now'))) RETURNING id`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, coalesce(?, ${sqlNow()})) RETURNING id`,
     ).bind(album.id, key, kind, type, int(b.size) ?? 0, int(b.width), int(b.height), String(b.file_name ?? '').slice(0, 200) || null, taken,
       await memberId(env, b.as), album.event_date ? stamp(album.event_date) : null).first<{ id: number }>();
     return Response.json({ id: r!.id });
@@ -114,14 +115,14 @@ export async function albumImport(req: Request, env: Env, path: string): Promise
     let updated = 0;
     for (let i = 0; i < items.length; i += 100) {
       const rs = await env.DB.batch(items.slice(i, i + 100).map((x: any) =>
-        env.DB.prepare(`UPDATE photos SET taken_at = ? WHERE album_id = ? AND file_name = ?`).bind(String(x.taken_at), album.id, String(x.file_name))));
+        env.DB.prepare(`UPDATE photos SET taken_at = ? WHERE album_id = ? AND file_name = ?`).bind(toAt(x.taken_at), album.id, String(x.file_name))));
       updated += rs.reduce((n, r) => n + (r.meta.changes ?? 0), 0);
     }
     return Response.json({ ok: true, album: b.album, sent: items.length, updated });
   }
   if (req.method === 'POST' && path === '/admin/album-import/finish') {
     const b: any = await req.json();
-    await env.DB.prepare(`UPDATE albums SET updated_at = coalesce(event_date || ' 03:00:00', updated_at) WHERE id = ?`).bind(Number(b.album_id)).run();
+    await env.DB.prepare(`UPDATE albums SET updated_at = coalesce(event_date || 'T12:00:00+09:00', updated_at) WHERE id = ?`).bind(Number(b.album_id)).run();
     const c = await env.DB.prepare(`SELECT count(*) AS ready FROM photos WHERE album_id = ? AND status = 'ready'`).bind(Number(b.album_id)).first<{ ready: number }>();
     return Response.json({ ok: true, ready: c?.ready ?? 0 });
   }

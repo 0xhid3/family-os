@@ -8,7 +8,7 @@
 // Web Push の鍵(VAPID_PUBLIC_KEY・VAPID_PRIVATE_KEY)がなければ、ベルに出すだけにする。
 
 import type { Env, Member } from './types';
-import { nowJST, todayJST } from './time';
+import { nowAt, todayJST } from './time';
 import { sendWebPush, type VapidKeys } from './webpush';
 import { digestParts } from './reminders';
 import { notifyLevels } from './prefs';
@@ -76,7 +76,7 @@ async function pushTo(env: Env, memberId: number, data: { id: number; title: str
       const r = await sendWebPush(s, { ...data, unread }, keys);
       if (r.ok) {
         delivered = true;
-        await env.DB.prepare(`UPDATE push_subscriptions SET last_ok_at = ?, fail_count = 0 WHERE id = ?`).bind(new Date().toISOString(), s.id).run();
+        await env.DB.prepare(`UPDATE push_subscriptions SET last_ok_at = ?, fail_count = 0 WHERE id = ?`).bind(nowAt(), s.id).run();
       } else if (r.status === 404 || r.status === 410) {
         // 端末で通知を切った・アプリを消した
         await env.DB.prepare(`DELETE FROM push_subscriptions WHERE id = ?`).bind(s.id).run();
@@ -89,7 +89,7 @@ async function pushTo(env: Env, memberId: number, data: { id: number; title: str
       await failed(env, s.id);
     }
   }
-  if (delivered) await env.DB.prepare(`UPDATE notifications SET pushed_at = ? WHERE id = ?`).bind(new Date().toISOString(), data.id).run();
+  if (delivered) await env.DB.prepare(`UPDATE notifications SET pushed_at = ? WHERE id = ?`).bind(nowAt(), data.id).run();
 }
 
 // 続けて失敗した購読(10回)は消す
@@ -128,7 +128,7 @@ export async function runMorning(env: Env): Promise<{ made: number }> {
 export async function albumMonthRecap(env: Env, today: string, memberIds: number[]): Promise<number> {
   const [y, m] = today.split('-').map(Number);
   const prev = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
-  const when = `substr(coalesce(p.taken_at, datetime(p.created_at, '+9 hours')), 1, 7)`;
+  const when = `substr(coalesce(p.taken_at, p.created_at), 1, 7)`;
   const c = await env.DB.prepare(
     `SELECT sum(p.kind = 'image') AS images, sum(p.kind = 'video') AS videos, count(DISTINCT p.album_id) AS albums FROM photos p WHERE p.status = 'ready' AND ${when} = ?`,
   ).bind(prev).first<{ images: number | null; videos: number | null; albums: number }>();
@@ -150,15 +150,14 @@ export async function albumMonthRecap(env: Env, today: string, memberIds: number
 
 // ───────── 時刻を決めたリマインド ─────────
 export async function runDueReminders(env: Env): Promise<{ sent: number }> {
-  const now = nowJST().toISOString().slice(0, 16); // 日本時間 YYYY-MM-DDTHH:MM
   const due = (await env.DB.prepare(
     `SELECT id, member_id, text, url FROM reminders WHERE status = 'pending' AND remind_at <= ? ORDER BY remind_at LIMIT 100`,
-  ).bind(now).all<{ id: number; member_id: number; text: string; url: string | null }>()).results;
+  ).bind(nowAt()).all<{ id: number; member_id: number; text: string; url: string | null }>()).results;
   let sent = 0;
   for (const r of due) {
     // 重なって動いても1回だけ送る
     const claimed = await env.DB.prepare(`UPDATE reminders SET status = 'sent', sent_at = ? WHERE id = ? AND status = 'pending'`)
-      .bind(new Date().toISOString(), r.id).run();
+      .bind(nowAt(), r.id).run();
     if (!claimed.meta.changes) continue;
     sent += await notify(env, [r.member_id], { kind: 'reminder', title: 'リマインド', body: r.text, url: r.url ?? '#/', key: `reminder:${r.id}` });
   }

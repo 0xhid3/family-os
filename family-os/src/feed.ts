@@ -26,6 +26,12 @@ export function threadOf(r: Row): string {
   }
 }
 
+// いいね(feed_likes)の種類と id。'feed:<種類>:<id>' はその種類、'task:<id>'・'insight:<id>' は task・insight
+export function likeKey(th: string): [string, number] {
+  const id = Number(th.slice(th.lastIndexOf(':') + 1));
+  return [th.startsWith('feed:') ? th.slice(5, th.lastIndexOf(':')) : th.slice(0, th.indexOf(':')), id];
+}
+
 // タイムラインの各投稿に、コメント欄(th)・コメントの数(cc)・いちばん新しいコメント(lc)・新しい順に2つまでのコメント(lr、古い順)を付ける
 export async function annotate(env: Env, rows: Row[], meId: number): Promise<void> {
   const by: Record<string, Set<string>> = { task: new Set(), insight: new Set(), photo: new Set(), feed: new Set() };
@@ -48,9 +54,14 @@ export async function annotate(env: Env, rows: Row[], meId: number): Promise<voi
           WHERE ${f.map(() => '(c.item_type = ? AND c.item_id = ?)').join(' OR ')} ORDER BY c.id`,
     binds: f.flat(),
   });
-  // いいね: 写真は photo_likes、それ以外は feed_likes
+  // いいね: 写真は photo_likes、それ以外は feed_likes(コメント欄の th を種類と id に分けて引き、th に戻して数える)
   const nonPhoto = [...new Set(rows.map((r) => r.th!).filter((th) => !th.startsWith('photo:')))];
-  q.push({ k: 'like', sql: `SELECT th AS x, member_id FROM feed_likes WHERE th IN (${list(nonPhoto.length || 1)})`, binds: nonPhoto.length ? nonPhoto : [''] });
+  if (nonPhoto.length) q.push({
+    k: 'like',
+    sql: `SELECT CASE WHEN item_type IN ('task', 'insight') THEN '' ELSE 'feed:' END || item_type || ':' || item_id AS x, member_id FROM feed_likes
+          WHERE ${nonPhoto.map(() => '(item_type = ? AND item_id = ?)').join(' OR ')}`,
+    binds: nonPhoto.flatMap(likeKey),
+  });
   if (p.length) q.push({ k: 'plike', sql: `SELECT 'photo:' || photo_id AS x, member_id FROM photo_likes WHERE photo_id IN (${list(p.length)})`, binds: p });
   const res = await env.DB.batch(q.map((x) => env.DB.prepare(x.sql).bind(...x.binds)));
   const likes = new Map<string, { n: number; mine: boolean }>();
@@ -222,10 +233,11 @@ export async function handleFeedApi(req: Request, env: Env, me: Member, path: st
       liked = !del.meta.changes;
       likes = (await env.DB.prepare(`SELECT count(*) AS n FROM photo_likes WHERE photo_id = ?`).bind(id).first<{ n: number }>())?.n ?? 0;
     } else {
-      const del = await env.DB.prepare(`DELETE FROM feed_likes WHERE th = ? AND member_id = ?`).bind(th, me.id).run();
-      if (!del.meta.changes) await env.DB.prepare(`INSERT INTO feed_likes (th, member_id) VALUES (?, ?)`).bind(th, me.id).run();
+      const [type, id] = likeKey(th);
+      const del = await env.DB.prepare(`DELETE FROM feed_likes WHERE item_type = ? AND item_id = ? AND member_id = ?`).bind(type, id, me.id).run();
+      if (!del.meta.changes) await env.DB.prepare(`INSERT INTO feed_likes (item_type, item_id, member_id) VALUES (?, ?, ?)`).bind(type, id, me.id).run();
       liked = !del.meta.changes;
-      likes = (await env.DB.prepare(`SELECT count(*) AS n FROM feed_likes WHERE th = ?`).bind(th).first<{ n: number }>())?.n ?? 0;
+      likes = (await env.DB.prepare(`SELECT count(*) AS n FROM feed_likes WHERE item_type = ? AND item_id = ?`).bind(type, id).first<{ n: number }>())?.n ?? 0;
     }
     if (liked) await notifyThreadLike(env, me, th);
     return Response.json({ ok: true, liked, likes });

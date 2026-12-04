@@ -24,8 +24,8 @@ function jstNow() { return new Date(Date.now() + 9 * 3600e3); }
 function today() { return jstNow().toISOString().slice(0, 10); }
 function addDays(ymd, n) { const d = new Date(ymd + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
 function weekday(ymd) { return WEEK[new Date(ymd + 'T00:00:00Z').getUTCDay()]; }
-// データベースの時刻(SQLite の 'YYYY-MM-DD HH:MM:SS' や ISO の Z 付き)は世界標準時。日本時間の日付にして返す。
-// 'YYYY-MM-DDTHH:MM' のように時差のない ISO は、はじめから日本時間なのでそのまま
+// データベースの時刻は日本時間の RFC 3339('YYYY-MM-DDTHH:MM:SS+09:00')。日本時間の日付にして返す。
+// 古い形(SQLite の 'YYYY-MM-DD HH:MM:SS' は世界標準時、時差のない 'YYYY-MM-DDTHH:MM' は日本時間)も読める
 function jstDay(ts) {
   if (!ts) return '';
   if (ts.length <= 10) return ts;
@@ -460,7 +460,7 @@ async function viewSecurity(main) {
     const list = await (await fetch('/auth/passkey/list', { credentials: 'same-origin' })).json();
     box.innerHTML = `
       <div class="fos-cardhead"><h2 class="fos-h3">パスキー(${list.length})</h2></div>
-      ${list.length ? `<ul class="fos-plainlist">${list.map((p) => `<li><div><strong>${esc(p.name || 'パスキー')}</strong><div class="fos-muted">${jstDay(p.created_at).replace(/-/g, '/')} に登録${p.last_used_at ? ` · ${ago(p.last_used_at.replace(' ', 'T') + 'Z')}に使用` : ''}</div></div>
+      ${list.length ? `<ul class="fos-plainlist">${list.map((p) => `<li><div><strong>${esc(p.name || 'パスキー')}</strong><div class="fos-muted">${jstDay(p.created_at).replace(/-/g, '/')} に登録${p.last_used_at ? ` · ${ago(isoUtc(p.last_used_at))}に使用` : ''}</div></div>
         <button class="fos-btn fos-btn--ghost" data-del="${esc(p.id)}" type="button">消す</button></li>`).join('')}</ul>` : emptyState('まだ登録した端末はありません')}
       ${passkeySupported() ? `<form class="fos-form fos-form--inline" id="pk-add"><input name="name" maxlength="40" value="${esc(deviceName())}" aria-label="端末の名前"><button class="fos-btn fos-btn--primary">この端末を登録する</button></form>
         <p class="fos-muted">iPhone や Mac で登録したパスキーは、iCloud キーチェーンで同じ Apple ID のほかの端末でも使えます。家族の端末は、それぞれの人がログインして登録してください。</p>`
@@ -488,7 +488,7 @@ async function viewRecovery(main) {
     const list = res.ok ? await res.json() : [];
     if (!res.ok) { box.innerHTML = `<div class="fos-notice">${res.status === 403 ? '入り直しを承認できるのは親だけです' : '読み込めませんでした'}</div>`; return; }
     box.innerHTML = list.length ? `<ul class="fos-plainlist">${list.map((x) => `<li><div><strong>${esc(x.name)}さん</strong>
-        <div class="fos-muted">${esc(new Date(`${x.created_at.replace(' ', 'T')}Z`).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}に LINE で入りました${x.mine ? '。自分の入り直しは、ほかの親に承認してもらってください' : ''}</div></div>
+        <div class="fos-muted">${esc(new Date(isoUtc(x.created_at)).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}に LINE で入りました${x.mine ? '。自分の入り直しは、ほかの親に承認してもらってください' : ''}</div></div>
         ${x.mine ? '' : `<span><button class="fos-btn fos-btn--primary" data-lr-ok="${x.id}" type="button">承認</button> <button class="fos-btn fos-btn--ghost" data-lr-ng="${x.id}" type="button">却下</button></span>`}</li>`).join('')}</ul>`
       : emptyState('承認を待っている入り直しはありません');
   };
@@ -729,7 +729,7 @@ async function viewInsight(main, id) {
   paint(x.comments ?? []);
   if (x.format === 'menu' && x.data) wireMenu(main, x);
 }
-// DB の日時(UTC の 'YYYY-MM-DD HH:MM:SS')を日本時間の 'YYYY/MM/DD HH:MM' で出す
+// DB の日時(日本時間の RFC 3339。古い UTC の 'YYYY-MM-DD HH:MM:SS' も)を日本時間の 'YYYY/MM/DD HH:MM' で出す
 const jstStamp = (s) => {
   if (!s) return '';
   const d = new Date(/[TZ]/.test(s) ? s : `${s.replace(' ', 'T')}Z`);
@@ -887,7 +887,7 @@ function feedItem(it) {
     case 'visit_logged': verb = `${actor}が通院を記録`; title = `${esc(it.d1)}: ${esc(it.title)}`; quote = [it.d2 && esc(it.d2), md(it.d3), it.d4 && `次回 ${md(it.d4)}`].filter(Boolean).join(' · '); break;
     case 'growth_logged': verb = `${actor}が成長を記録`; title = `${esc(it.title)}の身長・体重`; quote = [md(it.d1), it.d2 && `${it.d2}cm`, it.d3 && `${it.d3}kg`, it.d4 && `頭囲 ${it.d4}cm`].filter(Boolean).join(' · '); break;
     case 'gift_logged': verb = `${actor}が${it.d1 === 'received' ? 'いただきものを記録' : '贈り物を記録'}`; quote = [it.d2 && `${esc(it.d2)}さん`, it.d3 && esc(it.d3)].filter(Boolean).join(' · '); break;
-    case 'baby_milestone': verb = `${esc(it.d1)}の「できた」`; title = `<a href="#/baby">${esc(it.title)}</a>`; quote = `${md(it.d2.slice(0, 10))} ${it.d2.slice(11)} · ${actor}が記録`; break;
+    case 'baby_milestone': verb = `${esc(it.d1)}の「できた」`; title = `<a href="#/baby">${esc(it.title)}</a>`; quote = `${md(it.d2.slice(0, 10))} ${it.d2.slice(11, 16)} · ${actor}が記録`; break;
     case 'baby_diary': {
       // 日記の本文は題ではないので、ふつうの文の見た目(太字にしない・改行を残す)で出す
       verb = `${esc(it.d1)}の育児日記 · ${md(it.d2)}`; title = ''; tweet = esc(it.title ?? '');
@@ -1130,7 +1130,7 @@ async function mountThread(box, th, { placeholder = '返信を書く', submit = 
   };
   try { paint(await threadComments(th)); } catch (err) { box.innerHTML = `<p class="fos-muted">${esc(err.message)}</p>`; }
 }
-// サーバーの時刻(「YYYY-MM-DD HH:MM:SS」の UTC)を ISO にそろえる
+// サーバーの時刻を Date で読める形に(今は RFC 3339 のまま。古い「YYYY-MM-DD HH:MM:SS」の UTC も読む)
 const isoUtc = (t) => (!t ? t : t.includes('T') ? t : `${t.replace(' ', 'T')}Z`);
 
 // しまう: 自分のタイムラインから外す。すぐ下に「元に戻す」を出す
@@ -5103,7 +5103,7 @@ async function openPoppinsSheet(after) {
   };
   await paint();
 }
-// 受け取った時刻(D1 の UTC)を Date に
+// 受け取った時刻を Date で読める形に(isoUtc と同じ)
 const mailTime = (s) => (s.includes('T') ? s : `${s.replace(' ', 'T')}Z`);
 // メールの本文: 改行はそのまま、URL は押せるように。空行が続くところは1つにまとめる
 // URL は短くせず全部出す(どこへ行くリンクか、押す前に確かめられるように)
@@ -6024,7 +6024,7 @@ function openViewer(album, startId, reload) {
   const peek = (q) => (!q ? '' : q.kind === 'video' ? (q.has_thumb ? `<img src="${photoSrc(q.id, true)}" alt="" draggable="false">` : '') : `<img src="${photoSrc(q.id)}" alt="" draggable="false">`);
   const paint = async () => {
     const p = list[i];
-    const when2 = p.taken_at ? p.taken_at.replace('T', ' ').slice(0, p.taken_at.endsWith('T12:00:00') ? 10 : 16).replace(/-/g, '/') : '日付なし';
+    const when2 = p.taken_at ? p.taken_at.replace('T', ' ').slice(0, p.taken_at.slice(11, 19) === '12:00:00' ? 10 : 16).replace(/-/g, '/') : '日付なし';
     el.innerHTML = `
       <div class="fos-viewer__top">
         <span>${i + 1} / ${list.length}</span>

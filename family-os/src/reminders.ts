@@ -1,5 +1,5 @@
 import type { Env, Member } from './types';
-import { addDays, dayAfter, todayJST, weekdayOf } from './time';
+import { addDays, dayAfter, sqlNow, todayJST, weekdayOf } from './time';
 import * as line from './line';
 import { brandInfo } from './brand';
 import { deptHandlers } from './dept-tools';
@@ -7,6 +7,7 @@ import { financeHandlers } from './finance';
 import { hasPush } from './notify';
 import { notifyLevels } from './prefs';
 import { briefFlex, briefText, type Brief, type BriefEvent, type BriefNote, type BriefPerson, type BriefTask, type BriefDeptCard, type InsightCard } from './line-flex';
+import { LISTED, PARTICIPANT_IDS } from './event-people';
 
 // 毎朝7時の LINE のまとめ(Flex Message のカルーセル1通)。カードは src/line-flex.ts:
 //   総合 … 今日の予定・タスク・期限切れの数と、気にかけること(承認待ちの申請・期限が近いもの・月曜は書類・買い物リスト)
@@ -84,7 +85,7 @@ export async function buildBrief(env: Env, today: string, viewer: Member | null)
 
   // 予定(今日と明日にかかるもの)。参加者のいない予定は家族みんなの予定として全員に出す
   const events = (await env.DB.prepare(
-    `SELECT id, title, starts_at, ends_at, location, participant_ids, driver_id FROM events
+    `SELECT id, title, starts_at, ends_at, location, ${PARTICIPANT_IDS('events')}, driver_id FROM events
      WHERE substr(starts_at, 1, 10) <= ? AND substr(COALESCE(ends_at, starts_at), 1, 10) >= ? ${financeFilter}
      ORDER BY starts_at`,
   ).bind(tomorrow, today).all<{ id: number; title: string; starts_at: string; ends_at: string | null; location: string | null; participant_ids: string | null; driver_id: number | null }>()).results;
@@ -259,7 +260,7 @@ async function sendDigest(env: Env, to: string, flex: unknown, plain: string): P
 async function newInsights(env: Env, forParents: boolean): Promise<InsightCard[]> {
   return (await env.DB.prepare(
     `SELECT i.id, i.title, i.summary, d.name AS department FROM insights i JOIN departments d ON d.id = i.department_id
-     WHERE i.status = 'active' AND i.created_at >= datetime('now', '-1 day') ${forParents ? '' : "AND i.audience = 'all'"}
+     WHERE i.status = 'active' AND i.created_at >= ${sqlNow('-1 day')} ${forParents ? '' : "AND i.audience = 'all'"}
      ORDER BY i.id DESC LIMIT 3`,
   ).all<InsightCard>()).results;
 }
@@ -293,7 +294,7 @@ export async function digestParts(env: Env, m: Member, today: string): Promise<s
   const events = (await env.DB.prepare(
     `SELECT title, starts_at, location, driver_id FROM events
      WHERE starts_at >= ? AND starts_at < ? ${financeFilter}
-       AND (driver_id = ? OR EXISTS (SELECT 1 FROM json_each(events.participant_ids) WHERE value = ?))
+       AND (driver_id = ? OR ${LISTED('events')})
      ORDER BY starts_at`,
   ).bind(today, dayAfter(today), m.id, m.id).all<{ title: string; starts_at: string; location: string | null; driver_id: number | null }>()).results;
   if (events.length) {
