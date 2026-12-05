@@ -1116,7 +1116,7 @@ async function mountThread(box, th, { placeholder = '返信を書く', submit = 
     const form = box.querySelector('form');
     const ta = form.body;
     wireMention(ta);
-    ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = `${ta.scrollHeight}px`; });
+    ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = `${ta.scrollHeight + ta.offsetHeight - ta.clientHeight}px`; });   // 枠線の分も足す(scrollHeight は枠線を含まない)
     ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) form.requestSubmit(); });
     form.onsubmit = async (e) => {
       e.preventDefault();
