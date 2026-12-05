@@ -1002,6 +1002,8 @@ body.is-signed-out .fos-main { margin-left: 0; }
   .fos-cal__day { min-height: 64px; }
   .fos-cal__ev { font-size: 0; padding: 0; height: 6px; background: var(--ev, #5b6b82); }
   .fos-search, .fos-form input, .fos-form select { font-size: 16px; }
+  /* コメント・メモの欄も 16px に(iPhone は 16px より小さい欄に入ると画面を拡大して、右がはみ出す) */
+  .fos-thread__form textarea, form.fos-panel__cform textarea { font-size: 16px; }
 }
 @media (max-width: 560px) {
   .fos-brand__tag { display: none; }
@@ -2116,7 +2118,11 @@ section.fos-card:not(.fos-card--pad) > .fos-skel, .fos-feed .fos-skel--feed { pa
 .fos-mentionpick { display: flex; max-width: 100%; margin: 6px 0; overflow-x: auto; }
 .fos-mentionpick > button { color: var(--btn); font-weight: 600; }
 /* 書いている欄: 欄の文字は透明にして、上に重ねた文(@名前 を青く)を見せる。カーソルと選んだ範囲は欄のまま */
-.fos-mentionfield { position: relative; display: grid; flex: 1 1 auto; min-width: 0; }
+/* iPhone では、書いている欄がそれだけの層に描かれて、後ろに並べただけの文が欄の下に隠れる(文字が見えない)。重ねた文に層を持たせて欄より上に描く。isolation でほかの画面(上の見出しなど)より上には出さない */
+.fos-mentionfield { position: relative; display: grid; flex: 1 1 auto; min-width: 0; isolation: isolate; }
 .fos-mentionfield > textarea { grid-area: 1 / 1; width: 100%; color: transparent; caret-color: var(--text); }
 .fos-mentionfield > textarea::placeholder { color: var(--text2); }
-.fos-mentionfield__hl { grid-area: 1 / 1; overflow: hidden; border-style: solid; border-color: transparent; color: var(--text); white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; pointer-events: none; }
+.fos-mentionfield__hl { grid-area: 1 / 1; overflow: hidden; border-style: solid; border-color: transparent; color: var(--text); white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; pointer-events: none; position: relative; z-index: 1; }
+/* 変換中(かなを打っている間)は欄そのものの文字を見せる(変換中の文を重ねた文が追えない端末があるため) */
+.fos-mentionfield.is-composing > textarea { color: var(--text); }
+.fos-mentionfield.is-composing > .fos-mentionfield__hl { visibility: hidden; }

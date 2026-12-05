@@ -6139,6 +6139,9 @@ function mentionBackdrop(field) {
   const sync = () => { hl.innerHTML = `${mentionHL(esc(field.value))}\n`; hl.scrollTop = field.scrollTop; };
   field.addEventListener('input', sync);
   field.addEventListener('scroll', () => { hl.scrollTop = field.scrollTop; });
+  field.addEventListener('compositionstart', () => wrap.classList.add('is-composing'));
+  field.addEventListener('compositionend', () => { wrap.classList.remove('is-composing'); sync(); });
+  field.addEventListener('blur', () => wrap.classList.remove('is-composing'));
   sync();
 }
 function wireMention(field) {
