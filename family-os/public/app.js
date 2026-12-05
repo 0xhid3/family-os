@@ -6161,22 +6161,28 @@ function wireMention(field) {
     field.dispatchEvent(new Event('input'));
     hide(); field.focus();
   };
+  // 候補は、欄の上に顔写真と名前の縦の一覧で出す(右上のアカウントのメニューと同じ部品)。上下の矢印で選び、Enter・Tab で入れる
+  let active = 0;
+  const mark = () => pick?.querySelectorAll('[data-name]').forEach((b, i) => b.classList.toggle('is-active', i === active));
   const show = () => {
     const m = query();
     const names = m ? mentionNames().filter((n) => n.startsWith(m[1])) : [];
     if (!names.length) return hide();
-    pick ??= Object.assign(document.createElement('div'), { className: 'fos-seg fos-seg--sm fos-mentionpick' });
-    pick.innerHTML = names.map((n) => `<button type="button" data-name="${esc(n)}">@${esc(n)}</button>`).join('');
-    if (!pick.isConnected) form.before(pick);
+    pick ??= Object.assign(document.createElement('div'), { className: 'fos-account__menu fos-mentionpick' });
+    pick.innerHTML = names.map((n) => `<button class="fos-account__item" type="button" data-name="${esc(n)}">${personAv(n)}<span>${esc(n)}</span></button>`).join('');
+    active = 0; mark();
+    if (!pick.isConnected) { form.classList.add('fos-mentionhost'); form.append(pick); }
     pick.onpointerdown = (e) => e.preventDefault();   // 押しても欄からフォーカスを外さない
     pick.onclick = (e) => { const b = e.target.closest('[data-name]'); if (b) insert(b.dataset.name); };
   };
   field.addEventListener('input', show);
   field.addEventListener('click', show);
   field.addEventListener('keydown', (e) => {
-    if (!pick) return;
+    if (!pick || e.isComposing) return;
+    const items = pick.querySelectorAll('[data-name]');
     if (e.key === 'Escape') { e.preventDefault(); hide(); }
-    else if ((e.key === 'Enter' || e.key === 'Tab') && !e.isComposing && !e.metaKey && !e.ctrlKey) { e.preventDefault(); insert(pick.querySelector('[data-name]').dataset.name); }
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); active = (active + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length; mark(); }
+    else if ((e.key === 'Enter' || e.key === 'Tab') && !e.metaKey && !e.ctrlKey) { e.preventDefault(); insert(items[active].dataset.name); }
   });
   field.addEventListener('blur', () => setTimeout(hide, 150));
 }

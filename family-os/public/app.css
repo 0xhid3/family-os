@@ -2113,10 +2113,14 @@ section.fos-card:not(.fos-card--pad) > .fos-skel, .fos-feed .fos-skel--feed { pa
 .fos-panel__flow .fos-flow { font-size: 13px; }
 .fos-panel__hint { margin: -4px 0 12px; color: var(--text2); font-size: 12px; }
 .fos-table__who .fos-flow { font-size: 12.5px; }
-/* メンション: 本文の「@名前」と、書く欄の上に出る候補(fos-seg を使う) */
+/* メンション: 本文の「@名前」と、書く欄の上に出る候補 */
 .fos-mention { color: var(--btn); font-weight: 600; }
-.fos-mentionpick { display: flex; max-width: 100%; margin: 6px 0; overflow-x: auto; }
-.fos-mentionpick > button { color: var(--btn); font-weight: 600; }
+/* 候補: 書く欄の上に浮かべる縦の一覧(.fos-account__menu と __item を使う)。顔写真と名前を並べ、選んでいる行は塗る */
+.fos-mentionhost { position: relative; }
+.fos-mentionpick { top: auto; right: auto; bottom: calc(100% + 6px); left: 0; z-index: 5; width: min(320px, 100%); max-height: 260px; overflow-y: auto; }
+.fos-mentionpick > .fos-account__item { display: flex; align-items: center; gap: 10px; padding: 7px 10px; color: var(--text); font-size: 15px; font-weight: 600; }
+.fos-mentionpick > .fos-account__item.is-active { background: var(--layer3); }
+.fos-mentionpick .fos-pav { margin: 0; }
 /* 書いている欄: 欄の文字は透明にして、上に重ねた文(@名前 を青く)を見せる。カーソルと選んだ範囲は欄のまま */
 /* iPhone では、書いている欄がそれだけの層に描かれて、後ろに並べただけの文が欄の下に隠れる(文字が見えない)。重ねた文に層を持たせて欄より上に描く。isolation でほかの画面(上の見出しなど)より上には出さない */
 .fos-mentionfield { position: relative; display: grid; flex: 1 1 auto; min-width: 0; isolation: isolate; }
