@@ -1856,7 +1856,7 @@ function sideInsight(x) {
     <a class="fos-link" href="#/insights/${x.id}">くわしく見る</a>${iaBar(x.id, iaState(x))}</details>`;
 }
 function sideRule(r) {
-  return `<details class="fos-sidedetail"><summary><span class="fos-sidedetail__meta">${r.kind === 'procedure' ? '手順' : 'ルール'}</span><span class="fos-sidedetail__title">${esc(r.title)}</span></summary><div class="fos-rule__body fos-md">${mdLite(r.body)}</div></details>`;
+  return `<details class="fos-sidedetail"><summary><span class="fos-sidedetail__meta">${r.kind === 'procedure' ? '手順' : 'ルール'}</span><span class="fos-sidedetail__title">${esc(r.title)}</span></summary><div class="fos-rule__body fos-md">${mdLite(r.body)}</div>${del ? `<div class="fos-btnrow fos-rule__acts"><button class="fos-btn fos-btn--ghost fos-btn--sm" data-rb-del="${r.id}" type="button">消す</button></div>` : ''}</details>`;
 }
 // 決まった件数より多いときは「ほか N件」で開く
 const moreList = (items, n, one, label = 'ほか') => items.length > n ? `${items.slice(0, n).map(one).join('')}<details class="fos-sidemore"><summary>${label} ${items.length - n}件</summary>${items.slice(n).map(one).join('')}</details>` : items.map(one).join('');
@@ -6353,18 +6353,30 @@ function mdLite(src) {
   endPara(); endList();
   return out.join('').replace(/<\/ul class="fos-md__check">/g, '</ul>');
 }
-// ルールのカード: ふだんはタイトルと1行目だけ。タップで全文
-function ruleCard(r) {
+// ルールのカード: ふだんはタイトルと1行目だけ。タップで全文。del を付けると、全文の下に「消す」(ルールブックの画面で親だけ)
+function ruleCard(r, { del = false } = {}) {
   const first = String(r.body).split('\n').map((x) => x.replace(/[#*`|>-]/g, '').trim()).find(Boolean) ?? '';
-  return `<details class="fos-rule"><summary><div class="fos-rule__head"><span class="fos-badge">${r.kind === 'procedure' ? '手順' : 'ルール'}</span>${deptChip(r.department)}</div><h3 class="fos-rule__title">${esc(r.title)}</h3><p class="fos-rule__lead">${esc(first.length > 90 ? `${first.slice(0, 88)}…` : first)}</p><span class="fos-rule__more">タップで全文</span></summary><div class="fos-rule__body fos-md">${mdLite(r.body)}</div></details>`;
+  return `<details class="fos-rule"><summary><div class="fos-rule__head"><span class="fos-badge">${r.kind === 'procedure' ? '手順' : 'ルール'}</span>${deptChip(r.department)}</div><h3 class="fos-rule__title">${esc(r.title)}</h3><p class="fos-rule__lead">${esc(first.length > 90 ? `${first.slice(0, 88)}…` : first)}</p><span class="fos-rule__more">タップで全文</span></summary><div class="fos-rule__body fos-md">${mdLite(r.body)}</div>${del ? `<div class="fos-btnrow fos-rule__acts"><button class="fos-btn fos-btn--ghost fos-btn--sm" data-rb-del="${r.id}" type="button">消す</button></div>` : ''}</details>`;
 }
 async function viewRules(main) {
   const rules = await api('list_rules', {});
   main.innerHTML = `${pageHead('ルールブック', '家のルールと、緊急時やライフイベントの手順', '共通の機能')}
     <section class="fos-card fos-card--pad"><input class="fos-search" id="rq" type="search" placeholder="ルールを探す"></section>
     <div class="fos-rules" id="rules"></div>`;
-  const paint = (q) => { const rows = rules.filter((r) => !q || r.title.includes(q) || r.body.includes(q)); $('#rules').innerHTML = rows.length ? rows.map(ruleCard).join('') : emptyState('まだありません'); };
+  const paint = (q) => { const rows = rules.filter((r) => !q || r.title.includes(q) || r.body.includes(q)); $('#rules').innerHTML = rows.length ? rows.map((r) => ruleCard(r, { del: state.isParent })).join('') : emptyState('まだありません'); };
   $('#rq').oninput = (e) => paint(e.target.value.trim());
+  $('#rules').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-rb-del]'); if (!b) return;
+    const r = rules.find((x) => x.id === +b.dataset.rbDel); if (!r) return;
+    if (!await askConfirm(`「${r.title}」をルールブックから消します。元に戻せません。よろしいですか？`, '消す')) return;
+    b.disabled = true;
+    try {
+      await api('update_rule', { id: r.id, delete: true });
+      rules.splice(rules.indexOf(r), 1);
+      paint($('#rq').value.trim());
+      toast('ルールブックから消しました');
+    } catch (err) { toast(err.message, true); b.disabled = false; }
+  });
   paint('');
 }
 
