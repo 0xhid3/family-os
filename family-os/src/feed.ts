@@ -201,7 +201,7 @@ async function parseThread(env: Env, me: Member, th: unknown): Promise<string | 
 }
 
 // コメント欄(th)を読む。子には、タイムラインで見せない投稿(家計・親向け・ほかの人の申請など)のコメント欄は開かない
-async function parseFeedThread(env: Env, me: Member, th: unknown): Promise<{ type: string; id: number } | null> {
+export async function parseFeedThread(env: Env, me: Member, th: unknown): Promise<{ type: string; id: number } | null> {
   const m = String(th ?? '').match(/^feed:([a-z_]{1,40}):(\d{1,12})$/);
   if (!m) return null;
   if (me.role !== 'parent' && PARENT_ONLY.has(m[1])) return null;

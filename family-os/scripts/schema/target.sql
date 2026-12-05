@@ -768,6 +768,24 @@ CREATE TABLE document_files (
   created_at   TEXT NOT NULL DEFAULT $NOW $TS(created_at)
 ) STRICT;
 CREATE INDEX idx_document_files_doc ON document_files (document_id);
+-- 返信・メモ(コメント)に付けた写真・動画・ファイル(src/comment-files.ts)。th はコメント欄、comment_id はその欄の表のコメントの id
+CREATE TABLE comment_files (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  th           TEXT NOT NULL,
+  comment_id   INTEGER NOT NULL,
+  kind         TEXT NOT NULL CHECK (kind IN ('image', 'video', 'file')),
+  name         TEXT NOT NULL,
+  content_type TEXT NOT NULL,
+  size         INTEGER NOT NULL,
+  width        INTEGER,
+  height       INTEGER,
+  r2_key       TEXT NOT NULL UNIQUE,
+  thumb_key    TEXT,
+  status       TEXT NOT NULL DEFAULT 'uploading' CHECK (status IN ('uploading', 'ready')),
+  uploaded_by  INTEGER NOT NULL REFERENCES members(id),
+  created_at   TEXT NOT NULL DEFAULT $NOW $TS(created_at)
+) STRICT;
+CREATE INDEX comment_files_th ON comment_files (th, comment_id);
 CREATE TABLE home_items (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
   kind         TEXT NOT NULL CHECK (kind IN ('stock', 'maintenance', 'warranty', 'contract', 'other')),

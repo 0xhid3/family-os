@@ -990,7 +990,46 @@ function personAv(name, cls = '') {
 }
 const replyRow = (c) => `<div class="fos-reply">${personAv(c.by)}<div class="fos-reply__body">
     <div class="fos-post__meta"><strong>${esc(c.by ?? '家族')}</strong>${c.at ? `<span>· ${ago(isoUtc(c.at))}</span>` : ''}</div>
-    <div class="fos-reply__text">${richText(c.body, true)}</div></div></div>`;
+    <div class="fos-reply__text">${richText(c.body, true)}</div>${c.files?.length ? commentFiles(c.files) : ''}</div></div>`;
+// 返信・メモに付けた写真・動画・ファイル(src/comment-files.ts)。写真は縮小画像で並べて押すと開き、動画はその場で再生、ほかは名前と大きさのボタン
+const commentFileUrl = (f, v = '') => `/api/comment-files/${f.id}/file${v}`;
+function commentFiles(files) {
+  const media = files.filter((f) => f.kind !== 'file'), docs = files.filter((f) => f.kind === 'file');
+  return `<div class="fos-cfiles">${media.map((f) => (f.kind === 'video'
+    ? `<video class="fos-cfiles__media" src="${commentFileUrl(f)}"${f.has_thumb ? ` poster="${commentFileUrl(f, '?v=thumb')}"` : ''} controls preload="none" playsinline></video>`
+    : `<a class="fos-cfiles__media" href="${commentFileUrl(f)}" target="_blank" rel="noopener"><img src="${commentFileUrl(f, f.has_thumb ? '?v=thumb' : '')}" alt="${esc(f.name)}" loading="lazy"></a>`)).join('')}
+    ${docs.map((f) => `<a class="fos-btn fos-btn--ghost fos-btn--sm" href="${commentFileUrl(f)}" target="_blank" rel="noopener">${svg(CLIP_ICON)}${esc(f.name)}(${fmtBytes(f.size)})</a>`).join('')}</div>`;
+}
+const CLIP_ICON = 'M8 12.5l6-6a3 3 0 1 1 4.2 4.2l-7.4 7.4a5 5 0 0 1-7-7L11 4';
+const COMMENT_FILE_MAX = 95 * 1024 * 1024;   // サーバー(src/comment-files.ts)の MAX_SIZE と同じ
+// コメント欄に付いたファイルを、コメントの id ごとに
+async function threadFiles(th) {
+  const { files } = await getJSON(`/api/comment-files?th=${encodeURIComponent(th)}`).catch(() => ({ files: [] }));
+  const by = new Map();
+  for (const f of files) by.set(f.comment_id, [...(by.get(f.comment_id) ?? []), f]);
+  return by;
+}
+// 書いたコメント(commentId)にファイルを付ける。写真・動画は画面で縮小画像を作って一緒に送る。1つずつ送り、送れなかったものは片づけて知らせる
+async function sendCommentFiles(th, commentId, files, onStep) {
+  let failed = 0;
+  for (const [i, file] of files.entries()) {
+    onStep?.(i + 1, files.length);
+    const type = mediaTypeOf(file);
+    const isVideo = type.startsWith('video/'), isImage = type.startsWith('image/');
+    const meta = isVideo ? await videoMeta(file) : isImage ? await imageMeta(file) : {};
+    let id = null;
+    try {
+      ({ id } = await apiJSON('POST', '/api/comment-files', { th, comment_id: commentId, file_name: file.name, content_type: type, size: file.size, width: meta.width, height: meta.height }));
+      if (meta.thumb) await putBlob(`/api/comment-files/${id}/thumb`, meta.thumb, 'image/jpeg');
+      await putBlob(`/api/comment-files/${id}/original`, file, type);
+    } catch (err) {
+      failed++;
+      if (id) apiJSON('DELETE', `/api/comment-files/${id}`).catch(() => {});
+      toast(`${file.name}: ${err.message}`, true);
+    }
+  }
+  return failed;
+}
 // たたんでいるとき: 新しい返信を2つまで(古い順)。ほかにもあれば「返信をすべて見る」
 // skip … 投稿の本文そのものがコメントのとき(提案へのコメントの投稿)、その分は数えない
 function replyBlock(th, cc, lr, skip = 0) {
@@ -1109,22 +1148,56 @@ async function openThread(post) {
 // placeholder・submit は欄の文言、onCount は書いたあとのコメントの数、focus は空のときに書く欄へ入るか
 async function mountThread(box, th, { placeholder = '返信を書く', submit = '返信', onCount, focus = true } = {}) {
   box.innerHTML = skel('rows', 2);
+  let files = new Map();   // コメントの id → 付いたファイル
+  let picked = [];         // 書く欄で選んだ、まだ送っていないファイル
   const paint = (cs, waiting = false) => {
-    box.innerHTML = `${cs.map((c) => replyRow({ by: c.by, body: c.body, at: c.created_at })).join('')}
+    box.innerHTML = `${cs.map((c) => replyRow({ by: c.by, body: c.body, at: c.created_at, files: files.get(c.id) })).join('')}
       ${waiting ? `<div class="fos-reply fos-reply--typing">${personAv(SECRETARY)}<div class="fos-reply__body"><div class="fos-post__meta"><strong>${SECRETARY}</strong></div><div class="fos-reply__text"><span class="fos-typing"><i></i><i></i><i></i></span>返信を考えています</div></div></div>` : ''}
-      <form class="fos-reply fos-reply--form">${personAv(state.ctx?.me?.name)}<div class="fos-reply__body fos-thread__form"><textarea name="body" rows="1" required placeholder="${esc(placeholder)}"></textarea><button class="fos-btn fos-btn--primary fos-btn--sm">${esc(submit)}</button></div></form>`;
+      <form class="fos-reply fos-reply--form">${personAv(state.ctx?.me?.name)}<div class="fos-reply__body fos-thread__form"><label class="fos-iconbtn fos-thread__attach" title="写真・動画・ファイルを付ける" aria-label="写真・動画・ファイルを付ける">${svg(CLIP_ICON)}<input type="file" multiple accept="image/*,video/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt" hidden></label><textarea name="body" rows="1" placeholder="${esc(placeholder)}"></textarea><button class="fos-btn fos-btn--primary fos-btn--sm">${esc(submit)}</button></div><div class="fos-thread__picked" hidden></div></form>`;
     const form = box.querySelector('form');
     const ta = form.body;
+    // 付けるファイル: 選ぶと欄の下に名前を並べ、× で外せる。95MB を超えるものは選べない(長い動画はアルバムへ)
+    const pickedBox = form.querySelector('.fos-thread__picked'), fileIn = form.querySelector('input[type="file"]');
+    const showPicked = () => {
+      pickedBox.hidden = !picked.length;
+      pickedBox.innerHTML = picked.map((f, i) => `<span class="fos-chip"><span class="fos-thread__pname">${esc(f.name)}</span><span class="fos-chip__n">${fmtBytes(f.size)}</span><button type="button" data-unpick="${i}" aria-label="${esc(f.name)}を外す">${svg('M6 6l12 12M18 6 6 18')}</button></span>`).join('');
+    };
+    showPicked();
+    fileIn.onchange = () => {
+      for (const f of fileIn.files) {
+        if (f.size > COMMENT_FILE_MAX) toast(`${f.name} は大きすぎます(1つ95MBまで。長い動画はアルバムに上げてください)`, true);
+        else picked.push(f);
+      }
+      picked = picked.slice(0, 10);
+      fileIn.value = '';
+      showPicked();
+    };
+    pickedBox.onclick = (e) => { const b = e.target.closest('[data-unpick]'); if (b) { picked.splice(Number(b.dataset.unpick), 1); showPicked(); } };
     wireMention(ta);
     ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = `${ta.scrollHeight + ta.offsetHeight - ta.clientHeight}px`; });   // 枠線の分も足す(scrollHeight は枠線を含まない)
     ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) form.requestSubmit(); });
     form.onsubmit = async (e) => {
       e.preventDefault();
-      const body = ta.value.trim(); if (!body) return;
-      form.querySelector('button').disabled = true;
+      const sendBtn = form.querySelector('button.fos-btn');
+      let body = ta.value.trim();
+      if (!body && !picked.length) return;
+      // ファイルだけのときは、何を送ったかを本文にする(通知や家庭秘書にも伝わるように)
+      if (!body) {
+        const n = (k) => picked.filter((f) => mediaTypeOf(f).startsWith(k)).length;
+        const [img, vid] = [n('image/'), n('video/')];
+        body = [img && `写真${img}枚`, vid && `動画${vid}本`, picked.length - img - vid && `ファイル${picked.length - img - vid}つ`].filter(Boolean).join('・') + 'を送りました';
+      }
+      sendBtn.disabled = true;
       try {
         const res = await postThreadComment(th, body);
-        const next = await threadComments(th);
+        if (picked.length && res?.id) {
+          const label = sendBtn.textContent;
+          await sendCommentFiles(th, res.id, picked, (i, n) => { sendBtn.textContent = `送信中 ${i}/${n}`; });
+          sendBtn.textContent = label;
+          picked = [];
+        }
+        const [next, fs] = await Promise.all([threadComments(th), threadFiles(th)]);
+        files = fs;
         paint(next, !!res?.secretary);
         onCount?.(next.length);
         // 家庭秘書に返信を頼んだときは、届くまで(長くて3分)ときどき見に行く
@@ -1133,17 +1206,18 @@ async function mountThread(box, th, { placeholder = '返信を書く', submit = 
           const poll = async () => {
             if (!box.isConnected || box.hidden) return;
             const cs = await threadComments(th).catch(() => null);
+            if (cs) files = await threadFiles(th);
             const got = cs && cs.slice(next.length).some((c) => c.by === SECRETARY);
             if (got || Date.now() > until) { if (cs) { paint(cs); onCount?.(cs.length); } return; }
             setTimeout(poll, 5000);
           };
           setTimeout(poll, 5000);
         }
-      } catch (err) { form.querySelector('button').disabled = false; toast(err.message, true); }
+      } catch (err) { sendBtn.disabled = false; toast(err.message, true); }
     };
     if (!cs.length && focus) ta.focus();
   };
-  try { paint(await threadComments(th)); } catch (err) { box.innerHTML = `<p class="fos-muted">${esc(err.message)}</p>`; }
+  try { const [cs, fs] = await Promise.all([threadComments(th), threadFiles(th)]); files = fs; paint(cs); } catch (err) { box.innerHTML = `<p class="fos-muted">${esc(err.message)}</p>`; }
 }
 // サーバーの時刻を Date で読める形に(今は RFC 3339 のまま。古い「YYYY-MM-DD HH:MM:SS」の UTC も読む)
 const isoUtc = (t) => (!t ? t : t.includes('T') ? t : `${t.replace(' ', 'T')}Z`);
