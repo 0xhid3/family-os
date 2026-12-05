@@ -2912,6 +2912,7 @@ async function babyDay(body) {
       <button class="fos-bbar__more" type="button" id="b-more" aria-label="種類を一覧で選ぶ">${svg('M5 6h.01M12 6h.01M19 6h.01M5 12h.01M12 12h.01M19 12h.01M5 18h.01M12 18h.01M19 18h.01')}<span>一覧</span></button>
     </nav>` : ''}`;
 
+  fitBabyTimeline(body, (tall) => babyTimeline(d, rh, isToday, parent, customs, tall));
   body.querySelectorAll('[data-day]').forEach((b) => (b.onclick = () => {
     const n = +b.dataset.day; babyState.day = n === 0 ? today() : addDays(babyState.day, n);
     if (babyState.day > today()) babyState.day = today();
@@ -3016,8 +3017,9 @@ function babyNowLine(d) {
 const EAT_KIND = { ミルク: 'formula', 授乳: 'breast', ごはん: 'meal', おやつ: 'snack' };
 
 // 1日の時間軸。記録の行と、いつもの時間帯の塗り、実際に寝ていた時間を、同じ軸に置く。
-// 15分ごとに高さを決める: 何もない15分は細く、いつもの時間帯にかかる15分は少し、記録がある15分は行が入るぶん
-function babyTimeline(d, rh, isToday, parent, customs) {
+// 15分ごとに高さを決める: 何もない15分は細く、いつもの時間帯にかかる15分は少し、記録がある15分は行が入るぶん。
+// tall は、メモが長くて1行の高さに入らない記録の高さ(記録の id → px)。画面に出してから測って、描き直すときに渡す(fitBabyTimeline)
+function babyTimeline(d, rh, isToday, parent, customs, tall = {}) {
   const mobile = matchMedia('(max-width: 900px)').matches;
   const ROW = mobile ? 34 : 46, EMPTY = 3, WIN = 7, SLOTS = 96;
   const minOf = (at) => +at.slice(11, 13) * 60 + +at.slice(14, 16);
@@ -3042,17 +3044,20 @@ function babyTimeline(d, rh, isToday, parent, customs) {
   const mark = (a, b) => { for (let i = Math.floor(clamp(a) / 15); i < Math.ceil(clamp(b) / 15); i++) h[i] = Math.max(h[i], WIN); };
   for (const w of win.sleep) mark(w.lo, w.hi);
   for (const w of win.eat) mark(w.lo, w.hi);
-  const count = new Array(SLOTS).fill(0);
-  for (const it of items) count[Math.min(SLOTS - 1, Math.floor(it.t / 15))]++;
-  for (let i = 0; i < SLOTS; i++) h[i] = Math.max(h[i], count[i] * ROW);
+  const rowH = (it) => (it.e ? Math.max(ROW, tall[it.e.id] ?? 0) : ROW);
+  const filled = new Array(SLOTS).fill(0);
+  for (const it of items) filled[Math.min(SLOTS - 1, Math.floor(it.t / 15))] += rowH(it);
+  for (let i = 0; i < SLOTS; i++) h[i] = Math.max(h[i], filled[i]);
   const top = [0];
   for (let i = 0; i < SLOTS; i++) top.push(top[i] + h[i]);
   // 時刻 → 縦の位置。記録のある15分の中は、その記録の行の真ん中を通るように折れ線でつなぐ(寝ていた帯と「寝る」の行がそろう)
+  // 15分の中の各記録の [時刻, 行の真ん中の高さ]
   const inSlot = Array.from({ length: SLOTS }, () => []);
-  for (const it of items) inSlot[Math.min(SLOTS - 1, Math.floor(it.t / 15))].push(it.t);
+  const acc = new Array(SLOTS).fill(0);
+  for (const it of items) { const i = Math.min(SLOTS - 1, Math.floor(it.t / 15)), rh2 = rowH(it); inSlot[i].push([it.t, acc[i] + rh2 / 2]); acc[i] += rh2; }
   const y = (m) => {
     const t = clamp(m), i = Math.min(SLOTS - 1, Math.floor(t / 15));
-    const knots = [[i * 15, top[i]], ...inSlot[i].map((tt, j) => [tt, top[i] + (j + 0.5) * ROW]), [(i + 1) * 15, top[i] + h[i]]];
+    const knots = [[i * 15, top[i]], ...inSlot[i].map(([tt, mid]) => [tt, top[i] + mid]), [(i + 1) * 15, top[i] + h[i]]];
     // 記録が15分ちょうど(:00・:15・:30・:45)のときは、枠の上端ではなく、その記録の行の真ん中にする
     if (knots.length > 2 && knots[1][0] === knots[0][0]) knots.shift();
     for (let k = 1; k < knots.length; k++) {
@@ -3074,7 +3079,9 @@ function babyTimeline(d, rh, isToday, parent, customs) {
   const used = new Array(SLOTS).fill(0);
   const rows = items.map((it) => {
     const i = Math.min(SLOTS - 1, Math.floor(it.t / 15));
-    const pos = `top:${(top[i] + used[i]++ * ROW).toFixed(1)}px;height:${ROW}px`;
+    const rh2 = rowH(it);
+    const pos = `top:${(top[i] + used[i]).toFixed(1)}px;height:${rh2}px`;
+    used[i] += rh2;
     if (it.g) {
       return `<li class="fos-tl__item" style="${pos}"><button class="fos-tl__ghost" data-ghost="${esc(it.g.code)}" ${parent ? '' : 'disabled'}><span>${esc(it.g.text)}</span></button></li>`;
     }
@@ -3096,6 +3103,19 @@ function babyTimeline(d, rh, isToday, parent, customs) {
       ${isToday ? `<i class="fos-tl__now" style="top:${y(nowMin).toFixed(1)}px"><span>${nowLocal().slice(11)}</span></i>` : ''}
       <ol class="fos-tl__list">${rows || '<li class="fos-empty">まだ記録はありません</li>'}</ol>
     </div></section>`;
+}
+
+// 時間軸の記録の行に、メモが長くて入らないものがあれば、その行を中身の高さにして描き直す(下の行はその分ずれる)
+function fitBabyTimeline(body, render) {
+  const card = body.querySelector('.fos-tlcard'); if (!card) return;
+  const tall = {};
+  for (const b of card.querySelectorAll('.fos-tl__item > [data-id]')) {
+    const cs = getComputedStyle(b);
+    const inner = Math.max(...[...b.children].map((c) => c.getBoundingClientRect().height));
+    const need = Math.ceil(inner + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + parseFloat(cs.borderBottomWidth) + 8);
+    if (need > b.clientHeight + 1) tall[b.dataset.id] = need;
+  }
+  if (Object.keys(tall).length) card.outerHTML = render(tall);
 }
 
 function babyDialog(k, ev) {
