@@ -3018,7 +3018,7 @@ const EAT_KIND = { ミルク: 'formula', 授乳: 'breast', ごはん: 'meal', �
 
 // 1日の時間軸。記録の行と、いつもの時間帯の塗り、実際に寝ていた時間を、同じ軸に置く。
 // 15分ごとに高さを決める: 何もない15分は細く、いつもの時間帯にかかる15分は少し、記録がある15分は行が入るぶん。
-// tall は、メモが長くて1行の高さに入らない記録の高さ(記録の id → px)。画面に出してから測って、描き直すときに渡す(fitBabyTimeline)
+// tall は、メモが長くて1行の高さに入らない記録の高さ(記録の id → px。メモは2行まで。app.css の .fos-tl__item .fos-blist__detail)。画面に出してから測って、描き直すときに渡す(fitBabyTimeline)
 function babyTimeline(d, rh, isToday, parent, customs, tall = {}) {
   const mobile = matchMedia('(max-width: 900px)').matches;
   const ROW = mobile ? 34 : 46, EMPTY = 3, WIN = 7, SLOTS = 96;
