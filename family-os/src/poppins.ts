@@ -9,6 +9,7 @@ import { sqlNow } from './time';
 //   1. 「ポピンズメモリーが送信されました」のメールが届いたら、読みに行く日誌として nursery_memories に入れる(queuePoppins)
 //   2. 家族OSがマイページにログインして、メールにあったページを読み、R2 にしまう(processPoppins。届いたときと10分ごと)
 //   3. (次の段階)しまったページから、育児記録と育児日記に入れる
+//   4. 頼まれたら、家庭の欄を書いて一時保存する(tempSaveHome。道具は src/nursery-diary.ts)。送信は親が保育園のアプリで押す
 // ログインの ID とパスワードは、親が画面(メール › ポピンズ)で入れる。パスワードは暗号にして settings にしまう(src/secret-box.ts)。
 // ログインできなかったときは、パスワードが変わったかもしれないので、入れ直すまで二度と試さない(アカウントがロックされないように)。
 
@@ -102,21 +103,23 @@ async function login(host: string, userId: string, password: string): Promise<Ja
 const attr = (tag: string, name: string) => tag.match(new RegExp(`\\s${name}="([^"]*)"`))?.[1]?.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;/g, "'");
 const unesc = (t: string) => t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
 const shownDay = (html: string) => attr(html.match(/<input[^>]*id="hiddenDate"[^>]*>/)?.[0] ?? '', 'value');
-export function formFields(form: string): URLSearchParams {
+// skipDisabled: 画面と同じに、使えない(disabled)欄は送らない(家庭の欄を保存するとき。「ナーサリーより」の欄は送らない)
+export function formFields(form: string, o: { skipDisabled?: boolean } = {}): URLSearchParams {
   const out = new URLSearchParams();
+  const off = (attrs: string) => !!o.skipDisabled && /\sdisabled\b/.test(attrs);
   for (const m of form.matchAll(/<input\b[^>]*>/g)) {
     const tag = m[0], name = attr(tag, 'name'), type = (attr(tag, 'type') ?? 'text').toLowerCase();
-    if (!name || ['button', 'submit', 'reset', 'file', 'image'].includes(type)) continue;
+    if (!name || off(tag) || ['button', 'submit', 'reset', 'file', 'image'].includes(type)) continue;
     if ((type === 'radio' || type === 'checkbox') && !/\schecked\b/.test(tag)) continue;
     out.append(name, attr(tag, 'value') ?? (type === 'checkbox' || type === 'radio' ? 'on' : ''));
   }
   for (const m of form.matchAll(/<textarea\b([^>]*)>([\s\S]*?)<\/textarea>/g)) {
     const name = attr(m[1], 'name');
-    if (name) out.append(name, unesc(m[2]).replace(/^\r?\n/, ''));
+    if (name && !off(m[1])) out.append(name, unesc(m[2]).replace(/^\r?\n/, ''));
   }
   for (const m of form.matchAll(/<select\b([^>]*)>([\s\S]*?)<\/select>/g)) {
     const name = attr(m[1], 'name');
-    if (!name) continue;
+    if (!name || off(m[1])) continue;
     const opts = [...m[2].matchAll(/<option\b([^>]*)>([\s\S]*?)<\/option>/g)];
     const sel = opts.find((o) => /\sselected\b/.test(o[1])) ?? opts[0];
     if (sel) out.append(name, attr(sel[1], 'value') ?? unesc(sel[2]).trim());
@@ -204,6 +207,68 @@ async function bump(env: Env, r: { id: number; tries: number }, error: string) {
 async function notifyParents(env: Env, n: { title: string; body: string; key: string }) {
   const parents = (await env.DB.prepare(`SELECT id FROM members WHERE role = 'parent' AND status = 'active'`).all<{ id: number }>()).results;
   await notifySafe(env, parents.map((p) => p.id), { kind: 'nursery', title: n.title, body: n.body, url: '#/mail/poppins', key: n.key });
+}
+
+// ───────── 3. 家庭の欄を書く(Grok などが MCP の道具から。src/nursery-diary.ts) ─────────
+// メモリーの画面で、家庭の欄を書いて「一時保存」を押すのと同じことをする。「送信」は押さない(親が保育園のアプリで見てから送る)。
+// 画面の「一時保存」は、フォームを今の値のまま updateFlag=0・tempSaveFlag=1 で送る(「送信」は updateFlag=1・tempSaveFlag=0)。
+export class NurseryError extends Error {}
+
+async function loginNow(env: Env): Promise<{ host: string; jar: Jar }> {
+  const s = await getSetting(env);
+  if (!s || !boxReady(env)) throw new NurseryError('保育園のアプリの ID とパスワードがまだ入っていません。家族OSのメール › ポピンズで入れてください');
+  if (s.login_error) throw new NurseryError('前にログインできなかったので止めています。家族OSのメール › ポピンズでパスワードを入れ直してください');
+  const host = base(env);
+  try {
+    return { host, jar: await login(host, s.user_id, await unseal(env, LABEL, s.pw)) };
+  } catch (e) {
+    if (!(e instanceof LoginError)) throw e;
+    await putSetting(env, { ...s, login_error: e.message, login_error_at: new Date().toISOString() });
+    await notifyParents(env, { title: 'ポピンズにログインできませんでした', body: 'パスワードを変えたときは、メールの画面の「ポピンズ」で入れ直してください', key: `nursery_login:${s.updated_at}` });
+    throw new NurseryError(`保育園のアプリにログインできませんでした(${e.message})`);
+  }
+}
+
+const memoryForm = (html: string) => html.match(/<form\b[^>]*id="submit-form"[^>]*>[\s\S]*?<\/form>/)?.[0] ?? null;
+// 家庭の欄を書けるか(保育園が書き終えた日・過ぎた日などは、画面でも書けない)
+const canEdit = (html: string) => attr(html.match(/<input[^>]*id="isEditEnabled"[^>]*>/)?.[0] ?? '', 'value') === 'true';
+// 保存できなかったとき、画面は err-message の欄に理由を入れて返す
+const pageErrors = (html: string) => [...html.matchAll(/<input\b[^>]*class="[^"]*\berr-message\b[^"]*"[^>]*>/g)].map((m) => attr(m[0], 'value') ?? '').filter(Boolean);
+
+// その日のメモリーを開く(読むだけ。保存も送信もしない)。返すのはフォーム(submit-form)と、家庭の欄を書けるか
+export async function openMemory(env: Env, day: string): Promise<{ form: string; editable: boolean }> {
+  const { host, jar } = await loginNow(env);
+  return openIn(host, jar, day).then(({ page, form }) => ({ form, editable: canEdit(page.html) }));
+}
+async function openIn(host: string, jar: Jar, day: string) {
+  const top = await follow(host, jar, `${host}/nursery/mypage/poppinsMemory`);
+  if (!top.url.startsWith(host) || isLoginPage(top.html)) throw new NurseryError('メモリーの画面を開けませんでした');
+  const page = await openDay(host, jar, top, day).catch((e) => { throw new NurseryError(`${day} のメモリーを開けませんでした(登園日でないかもしれません): ${e instanceof Error ? e.message : e}`); });
+  const form = memoryForm(page.html);
+  if (!form) throw new NurseryError('メモリーの画面の形が変わったようです');
+  return { page, form };
+}
+
+// その日の家庭の欄を書いて一時保存する。fill は、今の値(画面と同じに送る値)を受け取って書き換える。返すのは保存したあとのフォーム
+export async function tempSaveHome(env: Env, day: string, fill: (body: URLSearchParams, form: string) => void): Promise<string> {
+  const { host, jar } = await loginNow(env);
+  const { page, form } = await openIn(host, jar, day);
+  if (!canEdit(page.html)) throw new NurseryError(`${day} の家庭の欄は、いまは書けません(保育園が書き終えた日・過ぎた日などは、アプリでも書けません)`);
+  const action = attr(form.match(/<form\b[^>]*>/)![0], 'action');
+  if (!action) throw new NurseryError('メモリーの画面の形が変わったようです(保存先がありません)');
+  const body = formFields(form, { skipDisabled: true });
+  fill(body, form);
+  body.set('date', day); body.set('updateFlag', '0'); body.set('tempSaveFlag', '1');
+  const res = await follow(host, jar, new URL(action, page.url).href, { method: 'POST', body, headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  if (res.status >= 400) throw new NurseryError(`保育園のアプリがエラーを返しました(${res.status})`);
+  if (isLoginPage(res.html)) throw new NurseryError('保存の途中でログインが切れました');
+  const errors = pageErrors(res.html);
+  if (errors.length) throw new NurseryError(`保育園のアプリが保存しませんでした: ${errors.join(' / ')}`);
+  // 保存のあと、ほかの日(今日など)の画面に戻ったときは、その日を開き直して保存した中身を読む
+  const back = shownDay(res.html) === day ? res : await openDay(host, jar, { html: res.html, url: res.url }, day).catch(() => null);
+  const after = back && memoryForm(back.html);
+  if (!after) throw new NurseryError('一時保存のあと、その日の画面を開けませんでした。保育園のアプリで確かめてください');
+  return after;
 }
 
 // ───────── 画面(メール › ポピンズ。親だけ) ─────────
