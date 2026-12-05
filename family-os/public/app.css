@@ -1976,10 +1976,10 @@ section.fos-card:not(.fos-card--pad) > .fos-skel, .fos-feed .fos-skel--feed { pa
   .fos-panel { padding: 12px 20px 32px; }
   .fos-panel__title { margin-bottom: 8px; font-size: 18px; }
 }
-/* 育児記録(横にした開いた Fold・タッチのタブレット): 縦に積むと記録ボタンと日記が時間軸の上に来て、時間軸が画面の外に出るので、
-   左に時間軸、右に記録ボタンと日記を並べる。右の列は画面の高さに収めて列の中でスクロールする。上の見出しと合計は詰める */
-@media (min-width: 901px) and (max-width: 1180px) and (pointer: coarse) {
-  .fos-babygrid { grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; }
+/* 育児記録(幅 901〜1180px。マウスの画面も、横にした開いた Fold・タッチのタブレットも): 縦に積むと記録ボタンと日記が時間軸の上に来て、
+   時間軸が画面の外に出るので、左に時間軸、右に記録ボタンと日記を並べる。右の列は画面の高さに収めて列の中でスクロールする */
+@media (min-width: 901px) and (max-width: 1180px) {
+  .fos-babygrid { grid-template-columns: minmax(0, 1fr) clamp(240px, 36%, 300px); gap: 16px; }   /* 左のメニューが開いて狭いときは右の列を細くして、時間軸の幅を残す */
   .fos-babyside { order: 0; gap: 12px; position: sticky; top: calc(var(--bar-h) + 12px); max-height: calc(100dvh - var(--bar-h) - 24px);
     overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; border-radius: 22px; }
   .fos-babyside::-webkit-scrollbar { display: none; }
@@ -1987,6 +1987,9 @@ section.fos-card:not(.fos-card--pad) > .fos-skel, .fos-feed .fos-skel--feed { pa
   .fos-babyside .fos-quick__group { grid-template-columns: 40px minmax(0, 1fr); gap: 6px; padding: 6px 0; }
   .fos-babyside .fos-quick__btns { grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); }
   .fos-babyside .fos-qbtn { padding: 6px 2px 4px; font-size: 11px; }
+}
+/* タッチのタブレットは高さも低いので、上の見出しと合計も詰める */
+@media (min-width: 901px) and (max-width: 1180px) and (pointer: coarse) {
   .fos-main:has(.fos-babyhead) { padding-top: 12px; }
   .fos-babyhead { flex-wrap: nowrap; align-items: center; gap: 8px; margin-bottom: 4px; }
   .fos-babyhead .fos-eyebrow { display: none; }
