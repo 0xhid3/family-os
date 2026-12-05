@@ -135,7 +135,7 @@ export async function albumMonthRecap(env: Env, today: string, memberIds: number
   const images = c?.images ?? 0, videos = c?.videos ?? 0;
   if (!images && !videos) return 0;
   const top = await env.DB.prepare(
-    `SELECT p.id, p.album_id, a.title, (SELECT count(*) FROM photo_likes l WHERE l.photo_id = p.id) AS likes
+    `SELECT p.id, p.album_id, a.title, (SELECT COALESCE(sum(l.taps), 0) FROM photo_likes l WHERE l.photo_id = p.id) AS likes
      FROM photos p JOIN albums a ON a.id = p.album_id WHERE p.status = 'ready' AND ${when} = ? ORDER BY likes DESC, p.id DESC LIMIT 1`,
   ).bind(prev).first<{ id: number; album_id: number; title: string; likes: number }>();
   const mo = Number(prev.slice(5));

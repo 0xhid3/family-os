@@ -1,4 +1,4 @@
-import { notifyThreadComment, notifyThreadLike } from './feed';
+import { addLike, notifyThreadComment } from './feed';
 import type { Env, Member } from './types';
 import { atOf, sqlNow, toAt, todayJST } from './time';
 import { likeContains } from './like';
@@ -47,7 +47,7 @@ export async function handleAlbumApi(req: Request, env: Env, me: Member, path: s
     if (method === 'PATCH') return updatePhoto(env, me, id, await body(req));
     if (method === 'DELETE') return deletePhoto(env, me, id);
   }
-  if ((m = path.match(/^\/api\/photos\/(\d+)\/like$/)) && method === 'POST') return toggleLike(env, me, Number(m[1]));
+  if ((m = path.match(/^\/api\/photos\/(\d+)\/like$/)) && method === 'POST') return likePhoto(env, me, Number(m[1]), await body(req));
   if ((m = path.match(/^\/api\/photos\/(\d+)\/comments$/))) {
     const id = Number(m[1]);
     if (method === 'GET') return json(await comments(env, id));
@@ -136,7 +136,7 @@ async function getAlbum(env: Env, me: Member, id: number) {
   const photos = (await env.DB.prepare(
     `SELECT p.id, p.kind, p.content_type, p.width, p.height, p.caption, p.taken_at, p.created_at, p.thumb_key IS NOT NULL AS has_thumb, p.file_name, p.size,
        p.uploaded_by, (SELECT name FROM members WHERE id = p.uploaded_by) AS uploaded_by_name,
-       (SELECT count(*) FROM photo_likes l WHERE l.photo_id = p.id) AS likes,
+       (SELECT COALESCE(sum(l.taps), 0) FROM photo_likes l WHERE l.photo_id = p.id) AS likes,
        EXISTS (SELECT 1 FROM photo_likes l WHERE l.photo_id = p.id AND l.member_id = ?) AS liked,
        (SELECT count(*) FROM photo_comments c WHERE c.photo_id = p.id) AS comments
      FROM photos p WHERE p.album_id = ? AND p.status = 'ready'
@@ -378,14 +378,11 @@ async function deletePhoto(env: Env, me: Member, id: number) {
   return json({ ok: true });
 }
 
-async function toggleLike(env: Env, me: Member, id: number) {
-  const p = await env.DB.prepare(`SELECT id FROM photos WHERE id = ? AND status = 'ready'`).bind(id).first();
-  if (!p) return err('写真が見つかりません', 404);
-  const del = await env.DB.prepare(`DELETE FROM photo_likes WHERE photo_id = ? AND member_id = ?`).bind(id, me.id).run();
-  if (!del.meta.changes) await env.DB.prepare(`INSERT INTO photo_likes (photo_id, member_id) VALUES (?, ?)`).bind(id, me.id).run();
-  const n = await env.DB.prepare(`SELECT count(*) AS n FROM photo_likes WHERE photo_id = ?`).bind(id).first<{ n: number }>();
-  if (!del.meta.changes) await notifyThreadLike(env, me, `photo:${id}`);
-  return json({ ok: true, liked: !del.meta.changes, likes: n?.n ?? 0 });
+// いいねを足す(押すたびに増える。src/feed.ts の addLike)
+async function likePhoto(env: Env, me: Member, id: number, b: Json) {
+  const r = await addLike(env, me, `photo:${id}`, b.n);
+  if (!r) return err('写真が見つかりません', 404);
+  return json({ ok: true, liked: true, likes: r.likes });
 }
 
 async function comments(env: Env, id: number) {

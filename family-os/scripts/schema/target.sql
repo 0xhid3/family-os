@@ -461,6 +461,7 @@ CREATE TABLE photo_likes (
   photo_id   INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
   member_id  INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
   created_at TEXT NOT NULL DEFAULT $NOW $TS(created_at),
+  taps       INTEGER NOT NULL DEFAULT 1 CHECK (taps >= 1),   -- 押した回数(押すたびに増える)
   PRIMARY KEY (photo_id, member_id)
 ) STRICT;
 CREATE TABLE album_views (
@@ -596,6 +597,7 @@ CREATE TABLE feed_likes (
   item_id    INTEGER NOT NULL,
   member_id  INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
   created_at TEXT NOT NULL DEFAULT $NOW $TS(created_at),
+  taps       INTEGER NOT NULL DEFAULT 1 CHECK (taps >= 1),   -- 押した回数(押すたびに増える)
   PRIMARY KEY (item_type, item_id, member_id)
 ) STRICT;
 

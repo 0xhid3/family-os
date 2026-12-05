@@ -1195,7 +1195,7 @@ async function routineFeedback(env: Env, routineId: number, today: string) {
   const likes = new Map<number, number>(), comments = new Map<number, { by: string; body: string }[]>();
   if (ids.length) {
     const q = ids.map(() => '?').join(',');
-    for (const l of (await env.DB.prepare(`SELECT item_id, count(*) AS n FROM feed_likes WHERE item_type = 'insight' AND item_id IN (${q}) GROUP BY item_id`).bind(...ids).all<{ item_id: number; n: number }>()).results) {
+    for (const l of (await env.DB.prepare(`SELECT item_id, sum(taps) AS n FROM feed_likes WHERE item_type = 'insight' AND item_id IN (${q}) GROUP BY item_id`).bind(...ids).all<{ item_id: number; n: number }>()).results) {
       likes.set(l.item_id, l.n);
     }
     // 家族のコメント(家庭秘書の返信は入れない)。新しいものから、提案ごとに3つまで

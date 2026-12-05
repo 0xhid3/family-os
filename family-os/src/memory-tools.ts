@@ -45,7 +45,7 @@ export const memoryHandlers: Record<string, Handler> = {
       const [photos, diary, events] = await Promise.all([
         env.DB.prepare(
           `SELECT p.id, p.album_id, a.title AS album, p.kind, p.taken_at, p.caption, (SELECT name FROM members WHERE id = p.uploaded_by) AS by,
-             (SELECT count(*) FROM photo_likes WHERE photo_id = p.id) AS likes, (SELECT count(*) FROM photo_comments WHERE photo_id = p.id) AS comments
+             (SELECT COALESCE(sum(taps), 0) FROM photo_likes WHERE photo_id = p.id) AS likes, (SELECT count(*) FROM photo_comments WHERE photo_id = p.id) AS comments
            FROM photos p JOIN albums a ON a.id = p.album_id
            WHERE p.status = 'ready' AND p.taken_at >= ? AND p.taken_at < ? ORDER BY likes DESC, comments DESC, p.taken_at, p.id LIMIT 12`,
         ).bind(m.date, dayAfter(m.date)).all(),
