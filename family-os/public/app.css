@@ -1757,7 +1757,7 @@ dialog.fos-modal--wide { width: min(760px, calc(100% - 24px)); max-height: calc(
 .fos-brandset__icon img { display: block; width: 112px; height: 112px; border-radius: 22%; object-fit: cover; box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
 .fos-brandset__note { margin: 0; font-size: 12px; }
 .fos-brand img { border-radius: 22%; object-fit: cover; }
-.fos-minutes__acts { margin-top: 10px; }
+.fos-minutes__acts, .fos-rule__acts { margin-top: 10px; }
 
 /* 読み込み中の形(スケルトン)。データが来るまで、来たあとの形に近い帯を出す */
 .fos-skel { display: grid; gap: 14px; }
