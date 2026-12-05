@@ -198,7 +198,7 @@ async function deleteAlbum(env: Env, me: Member, id: number) {
 // ───────── 写真・動画 ─────────
 
 // 受け付ける写真・動画の形式。SVG や HTML は、開くとアプリと同じドメインでスクリプトが動くので受け付けない
-const MEDIA_TYPES = new Set([
+export const MEDIA_TYPES = new Set([
   'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif', 'image/avif',
   'video/mp4', 'video/quicktime', 'video/webm', 'video/x-m4v', 'video/3gpp',
 ]);
@@ -401,7 +401,7 @@ async function addComment(env: Env, me: Member, id: number, b: Json, defer?: (p:
   const { mentionsIn, afterMention } = await import('./mentions');
   const m = await afterMention(env, me, `photo:${id}`, text, c!.id, await mentionsIn(env, text), { via: 'web', defer });
   await notifyThreadComment(env, me, `photo:${id}`, text, c!.id, m.notified);
-  return json({ ok: true, ...(m.secretary ? { secretary: true } : {}) });
+  return json({ ok: true, id: c!.id, ...(m.secretary ? { secretary: true } : {}) });
 }
 
 // ───────── 小物 ─────────

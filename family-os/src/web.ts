@@ -1,4 +1,5 @@
 import { handleDocFilesApi } from './doc-files';
+import { handleCommentFilesApi } from './comment-files';
 import { annotate, handleFeedApi } from './feed';
 import { handleAgentApi } from './agent-target';
 import { handlePoppinsApi } from './poppins';
@@ -196,6 +197,10 @@ export async function handleApi(req: Request, realEnv: Env, path: string, exec?:
   }
   if (path.startsWith('/api/documents/') || path.startsWith('/api/document-files/')) {
     const res = await handleDocFilesApi(req, env, me, path);
+    if (res) return res;
+  }
+  if (path === '/api/comment-files' || path.startsWith('/api/comment-files/')) {
+    const res = await handleCommentFilesApi(req, env, me, path);
     if (res) return res;
   }
 
