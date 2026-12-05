@@ -1048,14 +1048,31 @@ function taskGroupItem(g) {
 }
 const renderFeed = (items) => groupTasks(items).map((x) => (x.type === 'task_group' ? taskGroupItem(x) : feedItem(x))).join('');
 
-async function likePost(b) {
-  const th = b.closest('.fos-post')?.dataset.th; if (!th || b.disabled) return;
-  b.disabled = true;
-  try {
-    const r = await apiJSON('POST', '/api/feed/like', { th });
-    b.classList.toggle('is-on', r.liked); b.setAttribute('aria-pressed', String(r.liked));
-    b.querySelector('span').textContent = r.likes || '';
-  } catch (err) { toast(err.message, true); } finally { b.disabled = false; }
+// いいね: 押すたびに1つ増える(取り消しはない)。数はその場で増やし、続けて押した分は止まってから1回にまとめて送る。
+// key は投稿(th)ごと。send(n) は n 回分を送って { likes } を返す。done は送り終えた合計で画面を合わせる
+const likeTaps = new Map();
+function tapLike(key, b, send, done) {
+  const st = likeTaps.get(key) ?? { n: 0, t: 0 };
+  likeTaps.set(key, st);
+  st.n++;
+  const span = b.querySelector('span');
+  span.textContent = (Number(span.textContent) || 0) + 1;
+  b.classList.add('is-on'); b.setAttribute('aria-pressed', 'true');
+  b.classList.remove('is-pop'); void b.offsetWidth; b.classList.add('is-pop');   // 押すたびにハートを弾ませる
+  clearTimeout(st.t);
+  st.t = setTimeout(async () => {
+    const n = st.n; st.n = 0;
+    try { const r = await send(n); if (!st.n) done(r.likes); }
+    catch (err) { toast(err.message, true); if (!st.n) done(null, n); }
+    finally { if (!st.n) likeTaps.delete(key); }
+  }, 600);
+}
+function likePost(b) {
+  const th = b.closest('.fos-post')?.dataset.th; if (!th) return;
+  const span = b.querySelector('span');
+  tapLike(th, b, (n) => apiJSON('POST', '/api/feed/like', { th, n }), (likes, failed) => {
+    span.textContent = (likes ?? Math.max((Number(span.textContent) || 0) - failed, 0)) || '';
+  });
 }
 // コメント欄(th)ごとに、読む・書く先を分ける
 async function threadComments(th) {
@@ -6067,7 +6084,15 @@ function openViewer(album, startId, reload) {
         case 'close': return close();
         case 'prev': return go(-1);
         case 'next': return go(1);
-        case 'like': { const r = await apiJSON('POST', `/api/photos/${p.id}/like`); p.liked = r.liked; p.likes = r.likes; changed = true; b.classList.toggle('is-on', r.liked); b.setAttribute('aria-pressed', String(r.liked)); b.querySelector('span').textContent = r.likes || ''; return; }
+        case 'like': {
+          const ph = p;
+          ph.liked = true; ph.likes = (ph.likes || 0) + 1; changed = true;
+          tapLike(`photo:${ph.id}`, b, (n) => apiJSON('POST', `/api/photos/${ph.id}/like`, { n }), (likes, failed) => {
+            ph.likes = likes ?? Math.max((ph.likes || 0) - failed, 0);
+            if (list[i] === ph) b.querySelector('span').textContent = ph.likes || '';   // ほかの写真へ移っていたら、その写真の数は触らない
+          });
+          return;
+        }
         case 'download': return savePhoto(p);
         case 'cover': await apiJSON('PATCH', `/api/albums/${album.id}`, { cover_photo_id: p.id }); changed = true; return toast('表紙にしました');
         case 'delete':

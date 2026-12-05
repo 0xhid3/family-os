@@ -382,7 +382,7 @@ const TIMELINE_PARTS: Record<string, string[]> = {
        CROSS JOIN albums a ON a.id = g.album_id`),
     part(`'album_created'`, 'a.id', 'a.created_at', 'a.department_id', WHO('a.created_by'), 'a.title',
       ['a.event_date', 'a.description'], 'FROM albums a'),
-    // いいね(1枚に1人1つ)。id は写真と人の組から作る
+    // いいね(1枚に1人1行。何度押しても行は1つ)。id は写真と人の組から作る
     part(`'photo_liked'`, 'l.photo_id * 1000 + l.member_id', 'l.created_at', 'a.department_id', WHO('l.member_id'), 'a.title',
       ['l.photo_id', 'a.id', `(SELECT name FROM members WHERE id = p.uploaded_by)`],
       // CROSS JOIN は、いいねの表から読むための指定(ふつうの JOIN だと、写真の表を丸ごと読む順を選ぶことがある)

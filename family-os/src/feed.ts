@@ -4,7 +4,7 @@
 //   GET  /api/feed/comments?th=feed:<type>:<id>  → feed_comments の一覧(タスク・提案・写真はそれぞれの API で読む)
 //   POST /api/feed/comments { th, body }         → feed_comments に書く
 //   POST /api/feed/hide { items: [{type, id}], undo } → 自分のタイムラインから外す(undo で戻す)
-//   POST /api/feed/like { th }                   → いいねを付ける・外す(写真は photo_likes、それ以外は feed_likes)
+//   POST /api/feed/like { th, n }                → いいねを n 回足す(押すたびに増える。写真は photo_likes、それ以外は feed_likes)
 //   コメント・いいねは、投稿した人などに知らせる(notifyThreadComment・notifyThreadLike。タスクのコメントは add_task_comment が知らせる)
 import type { Env, Member } from './types';
 import { notifySafe } from './notify';
@@ -57,18 +57,18 @@ export async function annotate(env: Env, rows: Row[], meId: number): Promise<voi
   const nonPhoto = [...new Set(rows.map((r) => r.th!).filter((th) => !th.startsWith('photo:')))];
   if (nonPhoto.length) q.push({
     k: 'like',
-    sql: `SELECT CASE WHEN item_type IN ('task', 'insight') THEN '' ELSE 'feed:' END || item_type || ':' || item_id AS x, member_id FROM feed_likes
+    sql: `SELECT CASE WHEN item_type IN ('task', 'insight') THEN '' ELSE 'feed:' END || item_type || ':' || item_id AS x, member_id, taps FROM feed_likes
           WHERE ${nonPhoto.map(() => '(item_type = ? AND item_id = ?)').join(' OR ')}`,
     binds: nonPhoto.flatMap(likeKey),
   });
-  if (p.length) q.push({ k: 'plike', sql: `SELECT 'photo:' || photo_id AS x, member_id FROM photo_likes WHERE photo_id IN (${list(p.length)})`, binds: p });
+  if (p.length) q.push({ k: 'plike', sql: `SELECT 'photo:' || photo_id AS x, member_id, taps FROM photo_likes WHERE photo_id IN (${list(p.length)})`, binds: p });
   const res = await env.DB.batch(q.map((x) => env.DB.prepare(x.sql).bind(...x.binds)));
   const likes = new Map<string, { n: number; mine: boolean }>();
   res.forEach((r, n) => {
     if (q[n].k !== 'like' && q[n].k !== 'plike') return;
-    for (const l of r.results as { x: string; member_id: number }[]) {
+    for (const l of r.results as { x: string; member_id: number; taps: number }[]) {
       const a = likes.get(l.x) ?? { n: 0, mine: false };
-      a.n++; if (l.member_id === meId) a.mine = true;
+      a.n += l.taps; if (l.member_id === meId) a.mine = true;
       likes.set(l.x, a);
     }
   });
@@ -173,6 +173,27 @@ export async function notifyThreadLike(env: Env, me: Member, th: string): Promis
   } catch (e) { console.error('notifyThreadLike', e); }
 }
 
+// いいねを n 回足す(押すたびに増える。取り消しはない。画面は続けて押した分をまとめて送る)。1人1行で、回数を taps に足していく。
+// 知らせるのは、その人がその投稿に初めて押したときだけ(何度押しても通知は増えない)。返すのは投稿のいいねの合計の回数
+export async function addLike(env: Env, me: Member, th: string, n: unknown = 1): Promise<{ likes: number } | null> {
+  const k = Math.min(Math.max(Math.trunc(Number(n)) || 1, 1), 100);
+  let r: { taps: number } | null, likes: number;
+  if (th.startsWith('photo:')) {
+    const id = Number(th.slice(6));
+    if (!await env.DB.prepare(`SELECT 1 FROM photos WHERE id = ? AND status = 'ready'`).bind(id).first()) return null;
+    r = await env.DB.prepare(`INSERT INTO photo_likes (photo_id, member_id, taps) VALUES (?, ?, ?) ON CONFLICT (photo_id, member_id) DO UPDATE SET taps = taps + excluded.taps RETURNING taps`)
+      .bind(id, me.id, k).first<{ taps: number }>();
+    likes = (await env.DB.prepare(`SELECT sum(taps) AS n FROM photo_likes WHERE photo_id = ?`).bind(id).first<{ n: number }>())?.n ?? 0;
+  } else {
+    const [type, id] = likeKey(th);
+    r = await env.DB.prepare(`INSERT INTO feed_likes (item_type, item_id, member_id, taps) VALUES (?, ?, ?, ?) ON CONFLICT (item_type, item_id, member_id) DO UPDATE SET taps = taps + excluded.taps RETURNING taps`)
+      .bind(type, id, me.id, k).first<{ taps: number }>();
+    likes = (await env.DB.prepare(`SELECT sum(taps) AS n FROM feed_likes WHERE item_type = ? AND item_id = ?`).bind(type, id).first<{ n: number }>())?.n ?? 0;
+  }
+  if (r?.taps === k) await notifyThreadLike(env, me, th);   // 足したあとの回数が今回の分だけ = 初めて押した
+  return { likes };
+}
+
 async function parseThread(env: Env, me: Member, th: unknown): Promise<string | null> {
   const s = String(th ?? '');
   if (/^(task|insight|photo):\d{1,12}$/.test(s)) return s;
@@ -220,26 +241,12 @@ export async function handleFeedApi(req: Request, env: Env, me: Member, path: st
     return Response.json({ ok: true, id: r!.id, ...(m.secretary ? { secretary: true } : {}) });
   }
   if (path === '/api/feed/like' && req.method === 'POST') {
-    const b = (await req.json().catch(() => ({}))) as { th?: string };
+    const b = (await req.json().catch(() => ({}))) as { th?: string; n?: number };
     const th = await parseThread(env, me, b.th);
     if (!th) return bad('投稿が見つかりません', 404);
-    let liked: boolean, likes: number;
-    if (th.startsWith('photo:')) {
-      const id = Number(th.slice(6));
-      if (!await env.DB.prepare(`SELECT 1 FROM photos WHERE id = ? AND status = 'ready'`).bind(id).first()) return bad('写真が見つかりません', 404);
-      const del = await env.DB.prepare(`DELETE FROM photo_likes WHERE photo_id = ? AND member_id = ?`).bind(id, me.id).run();
-      if (!del.meta.changes) await env.DB.prepare(`INSERT INTO photo_likes (photo_id, member_id) VALUES (?, ?)`).bind(id, me.id).run();
-      liked = !del.meta.changes;
-      likes = (await env.DB.prepare(`SELECT count(*) AS n FROM photo_likes WHERE photo_id = ?`).bind(id).first<{ n: number }>())?.n ?? 0;
-    } else {
-      const [type, id] = likeKey(th);
-      const del = await env.DB.prepare(`DELETE FROM feed_likes WHERE item_type = ? AND item_id = ? AND member_id = ?`).bind(type, id, me.id).run();
-      if (!del.meta.changes) await env.DB.prepare(`INSERT INTO feed_likes (item_type, item_id, member_id) VALUES (?, ?, ?)`).bind(type, id, me.id).run();
-      liked = !del.meta.changes;
-      likes = (await env.DB.prepare(`SELECT count(*) AS n FROM feed_likes WHERE item_type = ? AND item_id = ?`).bind(type, id).first<{ n: number }>())?.n ?? 0;
-    }
-    if (liked) await notifyThreadLike(env, me, th);
-    return Response.json({ ok: true, liked, likes });
+    const r = await addLike(env, me, th, b.n);
+    if (!r) return bad('写真が見つかりません', 404);
+    return Response.json({ ok: true, liked: true, likes: r.likes });
   }
   if (path === '/api/feed/hide' && req.method === 'POST') {
     const b = (await req.json().catch(() => ({}))) as { items?: { type?: string; id?: number }[]; undo?: boolean };
