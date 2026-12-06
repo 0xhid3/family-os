@@ -10,7 +10,8 @@ const LEVEL_LABEL: Record<NotifyLevel, string> = { push: '端末にも届ける'
 
 // 通知の種類。parentOnly は親にしか出ない種類(子の設定画面には出さない)
 export const NOTIFY_KINDS: { kind: string; label: string; note: string; def: NotifyLevel; parentOnly?: boolean; adminOnly?: boolean }[] = [
-  { kind: 'digest', label: '朝のまとめ', note: '毎朝7時。今日までのタスク・今日の予定など。家族の LINE グループには、この設定とは別に毎朝届きます', def: 'push' },
+  { kind: 'digest', label: '朝のまとめ', note: '毎朝7時。今日までのタスク・今日の予定(メモの段取りも)など。家族の LINE グループには、この設定とは別に毎朝届きます', def: 'push' },
+  { kind: 'plan', label: '明日の段取り', note: '毎晩20時。明日の予定のうち、メモに段取り(だれが何時に何をするか)を書いたものを、メモごと。メモのある予定がない日は届きません', def: 'push', parentOnly: true },
   { kind: 'reminder', label: 'リマインド', note: '時刻を決めて頼んだリマインド', def: 'push' },
   { kind: 'task_assigned', label: '任されたタスク', note: 'ほかの人がタスクの担当にしたとき', def: 'push' },
   { kind: 'task_comment', label: 'タスクへのコメント', note: '自分が担当か自分が依頼したタスクに、ほかの人がコメントしたとき', def: 'push' },
@@ -75,7 +76,7 @@ export const prefToolSpecs: ToolSpec[] = [
   },
   {
     name: 'set_pref',
-    description: '自分の通知かタイムラインの設定を変える(本人の分だけ)。通知: notify に種類(digest・reminder・task_assigned・task_comment・task_done・task_update・task_overdue・comment・mention・like・baby_rhythm・event_assigned・insight・request_decided・request・mail・member_pending)と level(push・bell・off)。タイムライン: feed にタブ(insights・tasks・events・records・album・family・mail・documents)と show(true/false)。',
+    description: '自分の通知かタイムラインの設定を変える(本人の分だけ)。通知: notify に種類(digest・plan・reminder・task_assigned・task_comment・task_done・task_update・task_overdue・comment・mention・like・baby_rhythm・event_assigned・insight・request_decided・request・mail・member_pending)と level(push・bell・off)。タイムライン: feed にタブ(insights・tasks・events・records・album・family・mail・documents)と show(true/false)。',
     parameters: S({
       notify: str('通知の種類'),
       level: { type: 'string', enum: LEVELS, description: 'push=端末にも届ける・bell=ベルだけ・off=出さない' },

@@ -1,11 +1,13 @@
 import { handleBrandAsset } from './brand';
-import type { Env } from './types';
-import { morningDigest } from './reminders';
+import type { Env, Member } from './types';
+import { addDays, todayJST } from './time';
+import { digestParts, morningDigest } from './reminders';
 import { syncRunInvites, SCHOOL_RUN_RULES } from './school-run';
 import { runDueReminders, runMorning } from './notify';
 import { runOverdueTasks } from './task-notify';
 import { processPoppins } from './poppins';
 import { runBabyNudges } from './baby-rhythm';
+import { runEveningPlan, eveningPlanBody } from './day-plan';
 import { dispatchDueRoutines, sendRulesToGrok } from './grok-webhook';
 import { importData } from './importer';
 import { handleMcp, issueToken, setClientIdentity } from './mcp';
@@ -99,6 +101,15 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
           if (url.searchParams.get('dry') === '1') return Response.json({ line: env.LINE_CHANNEL_ACCESS_TOKEN ? await morningDigest(env, { dry: true }) : null });
           return Response.json({ ...(await runMorning(env)), line: env.LINE_CHANNEL_ACCESS_TOKEN ? await morningDigest(env) : null });
         }
+        if (req.method === 'POST' && url.pathname === '/admin/plan') {
+          // 前の晩の「明日の段取り」。?dry=1&date=YYYY-MM-DD なら送らずに、親ごとの本文と、その日の朝のまとめの本文だけを返す
+          if (url.searchParams.get('dry') === '1') {
+            const date = url.searchParams.get('date') || addDays(todayJST(), 1);
+            const parents = (await env.DB.prepare(`SELECT * FROM members WHERE status = 'active' AND role = 'parent'`).all<Member>()).results;
+            return Response.json({ date, plans: await Promise.all(parents.map(async (m) => ({ to: m.name, body: await eveningPlanBody(env, m, date), morning: (await digestParts(env, m, date)).join('\n\n') }))) });
+          }
+          return Response.json(await runEveningPlan(env, { force: true }));
+        }
         if (url.pathname.startsWith('/admin/album-import/')) {
           const r = await albumImport(req, env, url.pathname);
           if (r) return r;
@@ -136,6 +147,8 @@ export default {
       ctx.waitUntil(runDueReminders(env).then((r) => console.log('reminders sent', r.sent)));
       // そろそろ昼寝・ねんねの時間を親に(育児記録のいつもの流れから。src/baby-rhythm.ts)
       ctx.waitUntil(runBabyNudges(env).then((r) => { if (r.sent) console.log('baby nudges', r.sent); }));
+      // 毎晩20時: 明日の予定のメモの段取りを親に(src/day-plan.ts。20:00〜20:09 の回だけ動く)
+      ctx.waitUntil(runEveningPlan(env).then((r) => { if (r.made) console.log('evening plan', r.made); }).catch((e) => console.error('evening plan failed', e)));
       ctx.waitUntil(dispatchDueRoutines(env).then((r) => console.log('routines dispatched', JSON.stringify(r))));
       // 送り・お迎えの招待を、担当の会社のカレンダーへ(src/school-run.ts)
       ctx.waitUntil(syncRunInvites(env).then((r) => { if (r.sent || r.cancelled || r.failed) console.log('run invites', JSON.stringify(r)); }));
