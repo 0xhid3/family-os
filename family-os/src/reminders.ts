@@ -7,7 +7,8 @@ import { financeHandlers } from './finance';
 import { hasPush } from './notify';
 import { notifyLevels } from './prefs';
 import { briefFlex, briefText, type Brief, type BriefEvent, type BriefNote, type BriefPerson, type BriefTask, type BriefDeptCard, type InsightCard } from './line-flex';
-import { LISTED, PARTICIPANT_IDS } from './event-people';
+import { PARTICIPANT_IDS } from './event-people';
+import { dayEvents, eventBlock } from './day-plan';
 
 // 毎朝7時の LINE のまとめ(Flex Message のカルーセル1通)。カードは src/line-flex.ts:
 //   総合 … 今日の予定・タスク・期限切れの数と、気にかけること(承認待ちの申請・期限が近いもの・月曜は書類・買い物リスト)
@@ -291,17 +292,11 @@ export async function digestParts(env: Env, m: Member, today: string): Promise<s
     parts.push('【今日までのタスク】\n' + tasks.map((t) => `・${t.title}${t.due_date < today ? `(${t.due_date.slice(5)}から遅れ)` : ''}`).join('\n'));
   }
 
-  const events = (await env.DB.prepare(
-    `SELECT title, starts_at, location, driver_id FROM events
-     WHERE starts_at >= ? AND starts_at < ? ${financeFilter}
-       AND (driver_id = ? OR ${LISTED('events')})
-     ORDER BY starts_at`,
-  ).bind(today, dayAfter(today), m.id, m.id).all<{ title: string; starts_at: string; location: string | null; driver_id: number | null }>()).results;
+  // 予定に、メモの段取りを8行まで添える。親には、参加者でなくてもメモのある家族の予定を出す(src/day-plan.ts)
+  const events = await dayEvents(env, m, today);
   if (events.length) {
-    parts.push('【今日の予定】\n' + events.map((e) => {
-      const time = e.starts_at.length > 10 ? e.starts_at.slice(11, 16) + ' ' : '';
-      return `・${time}${e.title}${e.location ? `(${e.location})` : ''}${e.driver_id === m.id ? ' ※送迎担当' : ''}`;
-    }).join('\n'));
+    const byId = new Map((await env.DB.prepare(`SELECT * FROM members WHERE status = 'active'`).all<Member>()).results.map((x) => [x.id, x]));
+    parts.push('【今日の予定】\n' + events.map((e) => eventBlock(e, m, byId, false)).join('\n'));
   }
 
   if (m.role === 'parent') {
