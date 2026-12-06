@@ -86,13 +86,18 @@ function pick(form: string, field: string, what: string, v: unknown): string {
 // 渡された項目だけを、今の値に上書きする。省いた項目は今のまま。null で空にする
 function applyArgs(body: URLSearchParams, form: string, a: Record<string, any>): string[] {
   const changed: string[] = [];
+  // 体温は、測った時刻だけ・体温の数だけでも直せる(渡さなかった方は今のまま)
   if (a.temp !== undefined) {
     if (a.temp === null) setTime(body, 'taionHour', 'taionMinute', null), body.set('taion', '');
     else {
-      const value = Number(a.temp?.value);
-      if (!(value >= 35 && value <= 40)) throw new ToolError('体温は 35.0〜40.0 の数で入れてください');
-      setTime(body, 'taionHour', 'taionMinute', time(a.temp?.time, '体温'));
-      body.set('taion', value.toFixed(1));
+      const t = a.temp?.time, v = a.temp?.value;
+      if (t == null && v == null) throw new ToolError('体温は、測った時刻(time)か体温(value)を入れてください');
+      if (v != null) {
+        const value = Number(v);
+        if (!(value >= 35 && value <= 40)) throw new ToolError('体温は 35.0〜40.0 の数で入れてください');
+        body.set('taion', value.toFixed(1));
+      }
+      if (t != null) setTime(body, 'taionHour', 'taionMinute', time(t, '体温'));
     }
     changed.push('体温');
   }
@@ -122,9 +127,16 @@ function applyArgs(body: URLSearchParams, form: string, a: Record<string, any>):
     }
     changed.push(s.what);
   }
+  // 睡眠は、寝た時刻だけ・起きた時刻だけでも直せる。ただし保育園のアプリは4つの欄(から・までの時と分)がそろうか全部空でないと受け付けない
   if (a.sleep !== undefined) {
     if (a.sleep === null) { setTime(body, 'sleepFromHour', 'sleepFromMinute', null); setTime(body, 'sleepToHour', 'sleepToMinute', null); }
-    else { setTime(body, 'sleepFromHour', 'sleepFromMinute', time(a.sleep?.from, '睡眠(から)')); setTime(body, 'sleepToHour', 'sleepToMinute', time(a.sleep?.to, '睡眠(まで)')); }
+    else {
+      const f = a.sleep?.from, t = a.sleep?.to;
+      if (f == null && t == null) throw new ToolError('睡眠は、寝た時刻(from)か起きた時刻(to)を入れてください');
+      if (f != null) setTime(body, 'sleepFromHour', 'sleepFromMinute', time(f, '睡眠(から)'));
+      if (t != null) setTime(body, 'sleepToHour', 'sleepToMinute', time(t, '睡眠(まで)'));
+      if (!body.get('sleepFromHour') || !body.get('sleepToHour')) throw new ToolError('睡眠は、寝た時刻と起きた時刻の両方が要ります(いまは片方が空です)');
+    }
     changed.push('睡眠');
   }
   return changed;
@@ -147,7 +159,7 @@ export const nurseryDiaryToolSpecs: ToolSpec[] = [
     description: '保育園のアプリのメモリー(連絡帳)の「家庭より」の欄を書いて、一時保存する(親だけ)。渡した項目だけ書き換え、省いた項目は今のまま(null で空にする)。「送信」はしないので、書いたあとは「保育園のアプリで中身を見て送信してね」と伝える。わからない項目は推測で埋めず、省くか聞き返す。家族OSの育児記録(get_baby_day)から下書きしてよい。',
     parameters: S({
       date: DATE('その日(省くと今日)'),
-      temp: { type: 'object', description: '体温', properties: { time: time$('測った時刻'), value: { type: 'number', description: '35.0〜40.0' } } },
+      temp: { type: 'object', description: '体温。測った時刻だけ・体温の数だけでも直せる(渡さなかった方は今のまま)', properties: { time: time$('測った時刻'), value: { type: 'number', description: '35.0〜40.0' } } },
       mood: str('機嫌。「良」か「悪」'),
       nail: str('爪。「切りました」か「長くないです」'),
       medicine: { type: 'boolean', description: '薬を持たせるか。true(持参)か false(無)' },
@@ -155,7 +167,7 @@ export const nurseryDiaryToolSpecs: ToolSpec[] = [
       meal_this_morning: str('今朝の食事(100文字まで)'),
       stool_last_night: { type: 'object', description: '昨夜の排便', properties: { status: str('「固」「普」「軟」「なし」'), count: { type: 'integer', description: '回数' } } },
       stool_this_morning: { type: 'object', description: '今朝の排便', properties: { status: str('「固」「普」「軟」「なし」'), count: { type: 'integer', description: '回数' } } },
-      sleep: { type: 'object', description: '睡眠(昨夜寝た時刻から今朝起きた時刻まで)', properties: { from: time$('寝た時刻'), to: time$('起きた時刻') } },
+      sleep: { type: 'object', description: '睡眠(昨夜寝た時刻から今朝起きた時刻まで)。片方だけでも直せる(もう片方は今の値を使う)', properties: { from: time$('寝た時刻'), to: time$('起きた時刻') } },
       bath: { type: 'boolean', description: '昨夜の入浴。true(あり)か false(なし)' },
       play_outdoor: { type: 'boolean', description: '戸外遊びをしてよいか。true(○)か false(×)' },
       message: str('その他の連絡(400文字まで)'),
@@ -178,8 +190,17 @@ export const nurseryDiaryHandlers: Record<string, Handler> = {
     if (!keys.some((k) => a[k] !== undefined)) throw new ToolError('書く項目がありません');
     let changed: string[] = [];
     const after = await wrap(() => tempSaveHome(ctx.env, day, (body, form) => { changed = applyArgs(body, form, a); }));
+    const home = readHome(after);
+    // 頼まれた時刻が、保存したあとの画面でそのとおりになっているか
+    const want: [string, unknown, unknown][] = [
+      ['体温の測った時刻', a.temp?.time, (home.temp as any)?.time],
+      ['寝た時刻', a.sleep?.from, (home.sleep as any)?.from],
+      ['起きた時刻', a.sleep?.to, (home.sleep as any)?.to],
+    ];
+    const differs = want.filter(([, w, got]) => w != null && time(w, '')[0] + ':' + time(w, '')[1] !== got).map(([what, , got]) => `${what}(画面では ${got ?? '空'})`);
     return {
-      ok: true, date: day, saved: '一時保存(まだ保育園には送っていません)', changed, home: readHome(after),
+      ok: !differs.length, date: day, saved: '一時保存(まだ保育園には送っていません)', changed, home,
+      ...(differs.length ? { warning: `一時保存はしましたが、${differs.join('・')}が頼んだ値になっていません。保育園のアプリで直してください` } : {}),
       note: '保育園のアプリで中身を見て「送信」を押すと、保育園に届きます',
     };
   },
