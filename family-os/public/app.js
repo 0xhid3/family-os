@@ -5151,7 +5151,7 @@ async function viewRequests(main) {
 
 // open: 開いてすぐ出すメール(通知から #/mail/<id> で来たとき)
 async function viewMail(main, open = null) {
-  main.innerHTML = `${pageHead('メール', '家族メールに届いたメール。支払い・期限・更新などは「要対応」になります', '共通の機能', '<button class="fos-btn fos-btn--ghost fos-btn--sm" type="button" id="mail-poppins">ポピンズ</button>')}
+  main.innerHTML = `${pageHead('メール', '家族メールに届いたメール。支払い・期限・更新などは「要対応」になります', '共通の機能', '<button class="fos-btn fos-btn--ghost fos-btn--sm" type="button" id="mail-send">送る</button><button class="fos-btn fos-btn--ghost fos-btn--sm" type="button" id="mail-poppins">ポピンズ</button>')}
     <div id="mail-poppins-notice"></div>
     <section class="fos-card fos-card--pad"><div class="fos-seg" id="mail-filter">
       <button class="is-active" data-v="new">未処理</button><button data-v="action">要対応</button><button data-v="all">すべて</button></div></section>
@@ -5184,8 +5184,50 @@ async function viewMail(main, open = null) {
     box.innerHTML = p?.account?.login_error ? `<div class="fos-notice fos-notice--error">ポピンズにログインできませんでした(${esc(p.account.login_error)})。<a href="#/mail/poppins">ID とパスワードを入れ直す</a></div>` : '';
   };
   $('#mail-poppins').addEventListener('click', () => openPoppinsSheet(notice));
+  $('#mail-send').addEventListener('click', () => openSendMailSheet());
   if (open) show(open);
   await Promise.all([load(), notice()]);
+}
+
+// ───────── 家族のアドレスからメールを送る(親だけ。src/mail-send.ts)。空メールで登録する配信サービスなどに ─────────
+async function openSendMailSheet() {
+  const dlg = document.createElement('dialog');
+  dlg.className = 'fos-modal fos-sheet';
+  dlg.setAttribute('aria-label', 'メールを送る');
+  document.body.appendChild(dlg);
+  dlg.addEventListener('close', () => dlg.remove());
+  dlg.addEventListener('click', (e) => { if (e.target === dlg || e.target.closest('[data-close]')) dlg.close(); });
+  const sentList = async () => {
+    const rows = await api('list_sent_mails', { limit: 5 }).catch(() => []);
+    const box = $('#sm-sent', dlg); if (!box) return;
+    box.innerHTML = rows.length ? `<h3 class="fos-panel__h">送ったメール</h3><ul class="fos-insight__links">${rows.map((x) => `<li>${md(jstDay(x.created_at))} ${esc(x.to)}${x.subject ? ` · ${esc(x.subject)}` : ' · (件名なし)'} ${x.status === 'sent' ? '' : `<span class="fos-badge fos-badge--pending">送れませんでした</span> <span class="fos-muted">${esc(x.error ?? '')}</span>`}</li>`).join('')}</ul>` : '';
+  };
+  dlg.innerHTML = `
+    <div class="fos-cardhead"><h2 class="fos-h3">メールを送る</h2><button class="fos-iconbtn" type="button" data-close aria-label="閉じる">${svg('M6 6l12 12M18 6 6 18')}</button></div>
+    <p class="fos-muted">家族のアドレスから送ります。空メールで登録するサービスは、件名と本文を空のまま送れます。返信はこのメールの一覧に届きます。</p>
+    <form class="fos-form" id="sm-form">
+      <label class="fos-field fos-field--full"><span>宛先</span><input name="to" type="email" required maxlength="254" autocomplete="off" placeholder="例: touroku@example.jp"></label>
+      <label class="fos-field fos-field--full"><span>件名</span><input name="subject" maxlength="200" placeholder="空でもよい"></label>
+      <label class="fos-field fos-field--full"><span>本文</span><textarea name="body" rows="4" maxlength="5000" placeholder="空でもよい"></textarea></label>
+      <div class="fos-notice fos-notice--error" id="sm-err" hidden></div>
+      <div class="fos-form__actions"><button class="fos-btn fos-btn--primary">送る</button></div>
+    </form>
+    <div id="sm-sent"></div>`;
+  dlg.showModal();
+  sentList();
+  $('#sm-form', dlg).onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target, btn = f.querySelector('.fos-btn--primary'), err = $('#sm-err', dlg);
+    const to = f.to.value.trim(), subject = f.subject.value.trim(), body = f.body.value;
+    if (!await askConfirm(`${to} に${subject || body.trim() ? '' : '空メールを'}送ります。送ったメールは取り消せません。よろしいですか？`, '送る')) return;
+    btn.disabled = true; err.hidden = true;
+    try {
+      await api('send_mail', { to, subject, body, confirmed: true });
+      toast('送りました。返信はメールの一覧に届きます');
+      f.reset(); await sentList();
+    } catch (x) { err.textContent = x.message; err.hidden = false; }   // シートの裏に隠れないよう、シートの中に出す
+    btn.disabled = false;
+  };
 }
 
 // ───────── 保育園(ポピンズ)のログイン。メモリーのメールが届いたら、家族OSが読みに行く(親だけ。src/poppins.ts) ─────────

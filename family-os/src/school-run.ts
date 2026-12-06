@@ -120,12 +120,12 @@ export function inviteAddress(c: { url: string; invite_email: string | null }): 
   return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(addr) && !addr.endsWith('calendar.google.com') ? addr : null;
 }
 
-const b64 = (s: string) => {
+export const b64 = (s: string) => {
   const bytes = new TextEncoder().encode(s);
   let bin = ''; for (const x of bytes) bin += String.fromCharCode(x);
   return btoa(bin).replace(/.{76}/g, '$&\r\n');
 };
-const header = (s: string) => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${b64(s).replace(/\r\n/g, '')}?=`);
+export const header = (s: string) => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${b64(s).replace(/\r\n/g, '')}?=`);
 // 予定の時刻(日本時間の RFC 3339)を、iCalendar の UTC(YYYYMMDDTHHMMSSZ)に
 const icsTime = (at: string) => new Date(toAt(at) ?? at).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
 const fold = (line: string) => { const out: string[] = []; let rest = line; while (new TextEncoder().encode(rest).length > 73) { let cut = 60; while (new TextEncoder().encode(rest.slice(0, cut)).length > 73) cut--; out.push(rest.slice(0, cut)); rest = ' ' + rest.slice(cut); } out.push(rest); return out.join('\r\n'); };
