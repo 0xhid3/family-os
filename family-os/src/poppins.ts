@@ -124,10 +124,12 @@ export function formFields(form: string, o: { skipDisabled?: boolean } = {}): UR
     const sel = opts.find((o) => /\sselected\b/.test(o[1])) ?? opts[0];
     if (sel) out.append(name, attr(sel[1], 'value') ?? unesc(sel[2]).trim());
   }
-  // 時刻の選択肢は、画面を開いたときに JS が「<名前>Hidden」の値を選ぶ。それに合わせる
+  // 記入者は、画面を開いたときに JS が「cleatorNmHidden」(前回の記入者)を入れる。それに合わせる。
+  // 時刻の選択肢の「<名前>Hidden」は前回の値の控えで、選択肢が空のまま触ったときだけ JS が入れる。今の値は選択肢の selected の方なので、ここでは使わない
+  const selects = new Set([...form.matchAll(/<select\b([^>]*)>/g)].map((m) => attr(m[1], 'name')));
   for (const name of new Set(out.keys())) {
     const h = out.get(`${name}Hidden`);
-    if (h && out.getAll(name).length === 1) out.set(name, h);
+    if (h && !selects.has(name) && out.getAll(name).length === 1) out.set(name, h);
   }
   return out;
 }
@@ -232,8 +234,10 @@ async function loginNow(env: Env): Promise<{ host: string; jar: Jar }> {
 const memoryForm = (html: string) => html.match(/<form\b[^>]*id="submit-form"[^>]*>[\s\S]*?<\/form>/)?.[0] ?? null;
 // 家庭の欄を書けるか(保育園が書き終えた日・過ぎた日などは、画面でも書けない)
 const canEdit = (html: string) => attr(html.match(/<input[^>]*id="isEditEnabled"[^>]*>/)?.[0] ?? '', 'value') === 'true';
-// 保存できなかったとき、画面は err-message の欄に理由を入れて返す
-const pageErrors = (html: string) => [...html.matchAll(/<input\b[^>]*class="[^"]*\berr-message\b[^"]*"[^>]*>/g)].map((m) => attr(m[0], 'value') ?? '').filter(Boolean);
+// 画面は err-message の欄に入れた文を、開いたときに知らせとして出す。保存できなかった理由のほか、「一時保存しました」のような済んだ知らせもここに入る
+const DONE_MSG = /(保存|送信|登録|更新)(しました|されました|が完了)/;
+const pageErrors = (html: string) => [...html.matchAll(/<input\b[^>]*class="[^"]*\berr-message\b[^"]*"[^>]*>/g)]
+  .map((m) => (attr(m[0], 'value') ?? '').trim()).filter((s) => s && !DONE_MSG.test(s));
 
 // その日のメモリーを開く(読むだけ。保存も送信もしない)。返すのはフォーム(submit-form)と、家庭の欄を書けるか
 export async function openMemory(env: Env, day: string): Promise<{ form: string; editable: boolean }> {
