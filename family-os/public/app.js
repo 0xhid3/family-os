@@ -1856,7 +1856,7 @@ function sideInsight(x) {
     <a class="fos-link" href="#/insights/${x.id}">くわしく見る</a>${iaBar(x.id, iaState(x))}</details>`;
 }
 function sideRule(r) {
-  return `<details class="fos-sidedetail"><summary><span class="fos-sidedetail__meta">${r.kind === 'procedure' ? '手順' : 'ルール'}</span><span class="fos-sidedetail__title">${esc(r.title)}</span></summary><div class="fos-rule__body fos-md">${mdLite(r.body)}</div>${del ? `<div class="fos-btnrow fos-rule__acts"><button class="fos-btn fos-btn--ghost fos-btn--sm" data-rb-del="${r.id}" type="button">消す</button></div>` : ''}</details>`;
+  return `<details class="fos-sidedetail"><summary><span class="fos-sidedetail__meta">${r.kind === 'procedure' ? '手順' : 'ルール'}</span><span class="fos-sidedetail__title">${esc(r.title)}</span></summary><div class="fos-rule__body fos-md">${mdLite(r.body)}</div></details>`;
 }
 // 決まった件数より多いときは「ほか N件」で開く
 const moreList = (items, n, one, label = 'ほか') => items.length > n ? `${items.slice(0, n).map(one).join('')}<details class="fos-sidemore"><summary>${label} ${items.length - n}件</summary>${items.slice(n).map(one).join('')}</details>` : items.map(one).join('');
