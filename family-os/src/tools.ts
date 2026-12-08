@@ -20,6 +20,7 @@ import { afterMention, mentionsIn } from './mentions';
 import { SECRETARY } from './insight-reply';
 import { nurseryToolSpecs, nurseryHandlers } from './nursery-import';
 import { nurseryDiaryToolSpecs, nurseryDiaryHandlers } from './nursery-diary';
+import { workTaskToolSpecs, workTaskHandlers } from './work-tasks';
 import { mailSendToolSpecs, mailSendHandlers } from './mail-send';
 import { memoryToolSpecs, memoryHandlers } from './memory-tools';
 import { minutesDraftToolSpecs, minutesDraftHandlers } from './minutes-audio';
@@ -117,6 +118,7 @@ export const toolSpecs: ToolSpec[] = [
       status: { type: 'string', enum: ['open', 'done', 'cancelled'] },
       progress: { type: 'string', enum: ['someday', 'todo', 'doing'], description: '未完了の中の状態: someday=いつかやる / todo=未着手 / doing=進行中(付けると status は open になる)' },
       recurrence: { type: 'string', enum: ['daily', 'weekly', 'monthly', 'yearly', 'none'] },
+      important: { type: 'boolean', description: '重要の印(優先順位の画面で、緊急×重要に分けるのに使う)' },
       notes: str('メモ'),
     }, ['id']),
   },
@@ -679,7 +681,7 @@ const handlers: Record<string, Handler> = {
         WHEN 'daily' THEN t.due_date WHEN 'weekly' THEN date(t.due_date, '-6 days') ELSE substr(t.due_date, 1, 8) || '01' END)`);
       binds.push(todayJST());
     }
-    const sql = `SELECT t.id, t.title, d.name AS department, ${col('t.assignee_id', 'assignee')}, t.start_date, t.due_date, t.status, t.progress, t.recurrence, t.notes, t.kind,
+    const sql = `SELECT t.id, t.title, d.name AS department, ${col('t.assignee_id', 'assignee')}, t.start_date, t.due_date, t.status, t.progress, t.recurrence, t.notes, t.kind, t.important,
         ${col('t.created_by', 'created_by')}, ${col('coalesce(t.completed_by, t.assignee_id)', 'completed_by')}, t.created_at, t.completed_at,
         (SELECT count(*) FROM task_comments c WHERE c.task_id = t.id) AS comments
       FROM tasks t JOIN departments d ON d.id = t.department_id
@@ -710,7 +712,7 @@ const handlers: Record<string, Handler> = {
     const t = await getRow(ctx.env, 'tasks', a.id);
     guardFinance(ctx, t.department_id);
     const row = await ctx.env.DB.prepare(
-      `SELECT t.id, t.title, d.name AS department, ${col('t.assignee_id', 'assignee')}, t.start_date, t.due_date, t.status, t.progress, t.recurrence, t.notes, t.kind, t.source,
+      `SELECT t.id, t.title, d.name AS department, ${col('t.assignee_id', 'assignee')}, t.start_date, t.due_date, t.status, t.progress, t.recurrence, t.notes, t.kind, t.source, t.important,
          ${col('t.created_by', 'created_by')}, ${col('coalesce(t.completed_by, t.assignee_id)', 'completed_by')}, t.created_at, t.completed_at FROM tasks t JOIN departments d ON d.id = t.department_id WHERE t.id = ?`,
     ).bind(t.id).first();
     const comments = (await ctx.env.DB.prepare(
@@ -748,6 +750,7 @@ const handlers: Record<string, Handler> = {
     const f: Record<string, unknown> = pick(a, ['title', 'due_date', 'notes', 'status']);
     if (a.due_date !== undefined) f.due_date = dateOrNull(a.due_date, '期日');
     if (a.start_date !== undefined) f.start_date = dateOrNull(a.start_date, '開始日');
+    if (a.important !== undefined) f.important = a.important ? 1 : 0;
     if (a.due_date !== undefined || a.start_date !== undefined) {
       checkSpan((f.start_date !== undefined ? f.start_date : t.start_date) as string | null, (f.due_date !== undefined ? f.due_date : t.due_date) as string | null);
     }
@@ -1272,6 +1275,8 @@ toolSpecs.push(...mentionToolSpecs);
 Object.assign(handlers, mentionHandlers);
 toolSpecs.push(...nurseryToolSpecs, ...nurseryDiaryToolSpecs);
 Object.assign(handlers, nurseryHandlers, nurseryDiaryHandlers);
+toolSpecs.push(...workTaskToolSpecs);
+Object.assign(handlers, workTaskHandlers);
 toolSpecs.push(...memoryToolSpecs);
 Object.assign(handlers, memoryHandlers);
 toolSpecs.push(...minutesDraftToolSpecs);
