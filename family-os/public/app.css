@@ -1254,7 +1254,12 @@ body.is-signed-out .fos-main { margin-left: 0; }
   .fos-table--tasks .fos-table__row > :nth-child(5) { grid-area: who; justify-self: end; padding-top: 0 !important; }
   .fos-table--tasks .fos-table__row > :nth-child(3), .fos-table--tasks .fos-table__row > :nth-child(6) { padding-top: 12px; }
 }
-@media (max-width: 700px) { .fos-panel { padding: 14px 18px 40px; } }
+/* スマホ: タスクの詳しい表示は下から出るシートにする(角はほかのシート dialog.fos-sheet と同じ)。上のつまみを下に引くと閉じる(app.js) */
+@media (max-width: 759.98px) {
+  .fos-panel { top: auto; left: 0; width: 100%; max-height: 88dvh; padding: 8px 18px calc(28px + env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.16); transform: translateY(100%); transition: transform 0.25s ease; overscroll-behavior: contain; }
+  .fos-panel.is-open { transform: none; }
+  .fos-panel::before { content: ''; display: block; width: 36px; height: 5px; margin: 0 auto 8px; border-radius: 3px; background: var(--border2); }
+}
 
 /* カレンダー: 家族ごとの色の見本 */
 .fos-callegend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0 0 10px; color: var(--text2); font-size: 12px; }

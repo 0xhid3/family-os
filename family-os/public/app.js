@@ -1595,6 +1595,11 @@ async function openTaskPanel(id, onChange) {
   const onKey = (e) => { if (e.key === 'Escape') close(); };
   document.addEventListener('keydown', onKey);
   scrim.onclick = close;
+  // スマホのシート: 中身がいちばん上のときに下へ引くとついてきて、90px より引いたら閉じる(書く欄から始めたときは動かさない)
+  let y0 = null;
+  panel.addEventListener('touchstart', (e) => { y0 = matchMedia('(max-width: 759.98px)').matches && panel.scrollTop <= 0 && !e.target.closest('textarea, input, select') ? e.touches[0].clientY : null; }, { passive: true });
+  panel.addEventListener('touchmove', (e) => { if (y0 == null) return; const dy = e.touches[0].clientY - y0; panel.style.transition = 'none'; panel.style.transform = dy > 0 ? `translateY(${dy}px)` : ''; }, { passive: true });
+  panel.addEventListener('touchend', (e) => { if (y0 == null) return; const dy = e.changedTouches[0].clientY - y0; y0 = null; panel.style.transition = ''; panel.style.transform = ''; if (dy > 90) close(); });
   const save = async (args, msg) => { try { await api('update_task', { id, ...args }); changed = true; if (msg) toast(msg); await paint(); } catch (err) { toast(err.message, true); } };
   const stamp = (s) => s ? s.replace('T', ' ').replace(/\.\d+Z?$|Z$/, '').slice(0, 16).replace(/-/g, '/') : '';
   const paint = async () => {
