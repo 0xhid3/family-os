@@ -85,6 +85,7 @@ export const toolSpecs: ToolSpec[] = [
       title: str('やること'),
       department: DEPT,
       assignee: str('担当者の名前。「自分」も可'),
+      start_date: DATE('開始日(取りかかる日。ガントの棒の左端。省略可)'),
       due_date: DATE('期限'),
       recurrence: { type: 'string', enum: ['daily', 'weekly', 'monthly', 'yearly'], description: '繰り返し。完了すると次の回が自動で作られる' },
       notes: str('メモ'),
@@ -111,6 +112,7 @@ export const toolSpecs: ToolSpec[] = [
       title: str('やること'),
       department: DEPT,
       assignee: str('担当者の名前'),
+      start_date: DATE('開始日(null で消す)'),
       due_date: DATE('期限'),
       status: { type: 'string', enum: ['open', 'done', 'cancelled'] },
       progress: { type: 'string', enum: ['someday', 'todo', 'doing'], description: '未完了の中の状態: someday=いつかやる / todo=未着手 / doing=進行中(付けると status は open になる)' },
@@ -677,7 +679,7 @@ const handlers: Record<string, Handler> = {
         WHEN 'daily' THEN t.due_date WHEN 'weekly' THEN date(t.due_date, '-6 days') ELSE substr(t.due_date, 1, 8) || '01' END)`);
       binds.push(todayJST());
     }
-    const sql = `SELECT t.id, t.title, d.name AS department, ${col('t.assignee_id', 'assignee')}, t.due_date, t.status, t.progress, t.recurrence, t.notes, t.kind,
+    const sql = `SELECT t.id, t.title, d.name AS department, ${col('t.assignee_id', 'assignee')}, t.start_date, t.due_date, t.status, t.progress, t.recurrence, t.notes, t.kind,
         ${col('t.created_by', 'created_by')}, ${col('coalesce(t.completed_by, t.assignee_id)', 'completed_by')}, t.created_at, t.completed_at,
         (SELECT count(*) FROM task_comments c WHERE c.task_id = t.id) AS comments
       FROM tasks t JOIN departments d ON d.id = t.department_id
@@ -690,9 +692,11 @@ const handlers: Record<string, Handler> = {
     const dept = resolveDept(a.department)!;
     guardFinance(ctx, dept);
     const assignee = await resolveMember(ctx, a.assignee);
+    const due = dateOrNull(a.due_date, '期日'), start = dateOrNull(a.start_date, '開始日');
+    checkSpan(start, due);
     const r = await ctx.env.DB.prepare(
-      `INSERT INTO tasks (title, department_id, assignee_id, due_date, recurrence, notes, created_by) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-    ).bind(a.title, dept, assignee?.id ?? null, dateOrNull(a.due_date, '期日'), a.recurrence ?? null, a.notes ?? null, ctx.me.id).first<{ id: number }>();
+      `INSERT INTO tasks (title, department_id, assignee_id, start_date, due_date, recurrence, notes, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+    ).bind(a.title, dept, assignee?.id ?? null, start, due, a.recurrence ?? null, a.notes ?? null, ctx.me.id).first<{ id: number }>();
     // ほかの人に任されたら、その人に知らせる
     if (assignee && assignee.id !== ctx.me.id) {
       await notifySafe(ctx.env, [assignee.id], {
@@ -706,7 +710,7 @@ const handlers: Record<string, Handler> = {
     const t = await getRow(ctx.env, 'tasks', a.id);
     guardFinance(ctx, t.department_id);
     const row = await ctx.env.DB.prepare(
-      `SELECT t.id, t.title, d.name AS department, ${col('t.assignee_id', 'assignee')}, t.due_date, t.status, t.progress, t.recurrence, t.notes, t.kind, t.source,
+      `SELECT t.id, t.title, d.name AS department, ${col('t.assignee_id', 'assignee')}, t.start_date, t.due_date, t.status, t.progress, t.recurrence, t.notes, t.kind, t.source,
          ${col('t.created_by', 'created_by')}, ${col('coalesce(t.completed_by, t.assignee_id)', 'completed_by')}, t.created_at, t.completed_at FROM tasks t JOIN departments d ON d.id = t.department_id WHERE t.id = ?`,
     ).bind(t.id).first();
     const comments = (await ctx.env.DB.prepare(
@@ -743,6 +747,10 @@ const handlers: Record<string, Handler> = {
     }
     const f: Record<string, unknown> = pick(a, ['title', 'due_date', 'notes', 'status']);
     if (a.due_date !== undefined) f.due_date = dateOrNull(a.due_date, '期日');
+    if (a.start_date !== undefined) f.start_date = dateOrNull(a.start_date, '開始日');
+    if (a.due_date !== undefined || a.start_date !== undefined) {
+      checkSpan((f.start_date !== undefined ? f.start_date : t.start_date) as string | null, (f.due_date !== undefined ? f.due_date : t.due_date) as string | null);
+    }
     if (a.progress !== undefined) {
       if (a.progress && !['someday', 'todo', 'doing'].includes(a.progress)) throw new ToolError('progress は someday・todo・doing のどれかです');
       f.progress = a.progress || null;
@@ -1278,3 +1286,8 @@ toolSpecs.push(...schoolRunToolSpecs);
 Object.assign(handlers, schoolRunHandlers);
 toolSpecs.push(...lineArchiveToolSpecs);
 Object.assign(handlers, lineArchiveHandlers);
+
+// 開始日は期限より後にできない(ガントの棒が逆向きになる)
+function checkSpan(start: string | null, due: string | null) {
+  if (start && due && start > due) throw new ToolError(`開始日(${start})が期限(${due})より後です`);
+}
