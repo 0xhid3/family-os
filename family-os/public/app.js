@@ -1734,11 +1734,11 @@ function ganttBody(rows, scale = 'day') {
     const color = x.work ? WORK_COLOR : deptByName(x.department)?.color ?? '#8e8e93';
     let h = '';
     if (ei >= 0 && si <= days - 1) {
-      h += `<span class="fos-gantt__bar ${implied ? 'is-implied' : ''} ${done ? 'is-done' : ''} ${s < from ? 'is-cutl' : ''} ${e > end ? 'is-cutr' : ''}" style="--s:${si};--e:${ei};--c:${color}" title="${esc(`${md(s)}〜${md(e)}${implied ? '(開始日なし。作った日から)' : ''}`)}"></span>`;
+      h += `<span class="fos-gantt__bar ${s === e ? 'is-dot' : ''} ${implied ? 'is-implied' : ''} ${done ? 'is-done' : ''} ${s < from ? 'is-cutl' : ''} ${e > end ? 'is-cutr' : ''}" style="--s:${si};--e:${ei};--c:${color}" title="${esc(`${md(s)}〜${md(e)}${implied ? '(開始日なし。作った日から)' : ''}`)}"></span>`;
     } else {
       h += `<span class="fos-gantt__off ${e > end ? 'is-r' : ''}">${e > end ? `${md(s)}〜 ›` : `‹ 〜${md(e)}`}</span>`;
     }
-    if (late) h += `<span class="fos-gantt__late" style="--s:${Math.max(0, dayIdx(from, e) + 1)};--e:${Math.min(days - 1, ti)}" title="${esc(`${dayIdx(e, t)}日遅れ`)}"></span>`;
+    if (late) h += `<span class="fos-gantt__late ${s === e ? 'is-dot' : ''}" style="--s:${Math.max(0, dayIdx(from, e) + 1)};--e:${Math.min(days - 1, ti)}" title="${esc(`${dayIdx(e, t)}日遅れ`)}"></span>`;
     return h;
   };
   const row = (r) => {
