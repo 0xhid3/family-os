@@ -1429,7 +1429,26 @@ function dueTag(x) {
 
 // ホームの「タスク」タブ: 時系列ではなく、いま手をつけるものを期限ごとに並べる
 const BOARD_VIEWS = [['mine', '自分の担当'], ['req', '依頼したもの'], ['all', '全員']];
+// 仕事のタスク(src/work-tasks.ts)の行。家族OSでは完了にできない(元は経営OSなど)ので、チェックの代わりに鞄の印を出す。
+// 件名は本人だけに見え、ほかの人には「仕事」と出る
+const ICON_WORK = 'M4 8h16v11H4zM9 8V5.5h6V8M4 13h16';
+const WORK_COLOR = '#6e6e80';
+function workRow(x) {
+  return `<li class="fos-trow fos-trow--work" data-work-open="${x.wid}">
+    <span class="fos-trow__work" aria-hidden="true">${svg(ICON_WORK)}</span>
+    <div class="fos-trow__main">
+      <div class="fos-trow__title"><span>${esc(x.title)}</span></div>
+      <div class="fos-trow__meta"><span class="fos-badge">仕事</span>${x.assignee !== state.ctx.me.name ? `<span class="fos-due">${esc(x.assignee)}</span>` : ''}${dueTag(x)}${x.progress === 'doing' ? '<span class="fos-badge fos-badge--doing">進行中</span>' : ''}${x.waiting ? '<span class="fos-badge">返事待ち</span>' : ''}</div>
+    </div>
+  </li>`;
+}
+// 仕事のタスクを、タスクの行と同じ形にそろえる(並べる・絞る・ガントで使う)
+const workAsTask = (w) => ({
+  id: `w${w.id}`, wid: w.id, work: true, masked: w.masked, title: w.title, department: null, assignee: w.member, created_by: w.member,
+  start_date: w.start_date, due_date: w.due_date, status: 'open', progress: w.progress, waiting: w.waiting, important: w.important, created_at: w.first_seen,
+});
 function boardRow(x) {
+  if (x.work) return workRow(x);
   const done = x.status === 'done';
   const st = taskState(x);
   return `<li class="fos-trow ${done ? 'is-done' : ''}" data-task-open="${x.id}">
@@ -1523,7 +1542,15 @@ function taskRows(tasks) {
   if (!tasks.length) return emptyState('タスクはありません');
   return `<div class="fos-table fos-table--tasks" role="table">
     <div class="fos-table__head" role="row"><span role="columnheader"></span><span role="columnheader">期限</span><span role="columnheader">やること</span><span role="columnheader">部門</span><span role="columnheader">依頼 → 担当</span><span role="columnheader">状態</span></div>
-    ${tasks.map((x) => `
+    ${tasks.map((x) => x.work ? `
+      <div class="fos-table__row fos-table__row--work" role="row" data-work-open="${x.wid}">
+        <span role="cell"><span class="fos-trow__work" aria-hidden="true">${svg(ICON_WORK)}</span></span>
+        <span role="cell" class="fos-table__date ${x.due_date && x.due_date < t ? 'is-late' : ''}">${x.due_date ? (x.due_date < t ? dueTag(x) : when(x.due_date)) : '—'}</span>
+        <span role="cell" class="fos-table__title">${esc(x.title)}${x.waiting ? '<span class="fos-badge">返事待ち</span>' : ''}</span>
+        <span role="cell"><span class="fos-tag">${svg(ICON_WORK)}仕事</span></span>
+        <span role="cell" class="fos-table__who">${esc(x.assignee)}</span>
+        <span role="cell" class="fos-table__state"><span class="fos-badge">${x.progress === 'doing' ? '進行中' : x.progress === 'someday' ? 'いつかやる' : '未着手'}</span></span>
+      </div>` : `
       <div class="fos-table__row ${x.status !== 'open' ? 'is-done' : ''}" role="row" data-task-open="${x.id}">
         <span role="cell"><button class="fos-check ${x.status === 'done' ? 'is-on' : ''}" data-toggle="${x.id}" data-status="${x.status}" aria-label="${x.status === 'done' ? '未完了に戻す' : '完了にする'}">${svg('m6 12.5 4 4 8-9')}</button></span>
         <span role="cell" class="fos-table__date ${x.status === 'open' && x.due_date && x.due_date < t ? 'is-late' : ''}">${x.due_date ? (x.status === 'open' && x.due_date < t ? dueTag(x) : when(x.due_date)) : '—'}</span>
@@ -1674,7 +1701,7 @@ function ganttBody(rows) {
   const bar = ({ x, s, e, implied }) => {
     const done = x.status !== 'open', late = !done && e < t;
     const si = Math.max(0, dayIdx(from, s)), ei = Math.min(days - 1, dayIdx(from, e));
-    const color = deptByName(x.department)?.color ?? '#8e8e93';
+    const color = x.work ? WORK_COLOR : deptByName(x.department)?.color ?? '#8e8e93';
     let h = '';
     if (ei >= 0 && si <= days - 1) {
       h += `<span class="fos-gantt__bar ${implied ? 'is-implied' : ''} ${done ? 'is-done' : ''} ${s < from ? 'is-cutl' : ''} ${e > end ? 'is-cutr' : ''}" style="--s:${si};--e:${ei};--c:${color}" title="${esc(`${md(s)}〜${md(e)}${implied ? '(開始日なし。作った日から)' : ''}`)}"></span>`;
@@ -1686,9 +1713,9 @@ function ganttBody(rows) {
   };
   const row = (r) => {
     const x = r.x, late = x.status === 'open' && r.e < t;
-    return `<div class="fos-gantt__row ${x.status !== 'open' ? 'is-done' : ''}" data-task-open="${x.id}">
-      <div class="fos-gantt__label"><span class="fos-gantt__title">${deptDot(x.department)}<span>${esc(x.title)}</span></span>
-        <span class="fos-gantt__meta">${x.assignee ? `${esc(x.assignee === state.ctx.me.name ? '自分' : x.assignee)} · ` : ''}<span class="${late ? 'is-late' : ''}">${md(r.e)}まで</span>${taskState(x) === 'doing' ? ' · 進行中' : ''}</span></div>
+    return `<div class="fos-gantt__row ${x.status !== 'open' ? 'is-done' : ''} ${x.work ? 'is-work' : ''}" ${x.work ? `data-work-open="${x.wid}"` : `data-task-open="${x.id}"`}>
+      <div class="fos-gantt__label"><span class="fos-gantt__title">${x.work ? `<span class="fos-dot" style="--dot:${WORK_COLOR}"></span>` : deptDot(x.department)}<span>${esc(x.title)}</span></span>
+        <span class="fos-gantt__meta">${x.assignee ? `${esc(x.assignee === state.ctx.me.name ? '自分' : x.assignee)} · ` : ''}<span class="${late ? 'is-late' : ''}">${md(r.e)}まで</span>${taskState(x) === 'doing' ? ' · 進行中' : ''}${x.waiting ? ' · 返事待ち' : ''}</span></div>
       <div class="fos-gantt__track">${bar(r)}</div></div>`;
   };
   return `<div class="fos-gantt" style="--days:${days};--t:${ti >= 0 && ti < days ? ti : -99}">
@@ -1696,12 +1723,46 @@ function ganttBody(rows) {
       <button class="fos-btn fos-btn--ghost fos-btn--sm" type="button" data-gantt-today>今日</button></div>
     ${dated.length ? `<div class="fos-gantt__scroll"><div class="fos-gantt__grid">
       <div class="fos-gantt__row fos-gantt__row--head"><div class="fos-gantt__label">やること</div><div class="fos-gantt__track fos-gantt__days">${head}</div></div>
-      ${dated.map(row).join('')}
+      ${dated.some((r) => r.x.work) && dated.some((r) => !r.x.work)
+        ? [['家族の用事', dated.filter((r) => !r.x.work)], ['仕事', dated.filter((r) => r.x.work)]].map(([l, rs]) => `<div class="fos-gantt__row fos-gantt__row--group"><div class="fos-gantt__label"><span>${l}<b>${rs.length}</b></span></div><div class="fos-gantt__track"></div></div>${rs.map(row).join('')}`).join('')
+        : dated.map(row).join('')}
     </div></div>` : emptyState('期限のあるタスクはありません')}
     ${undated.length ? `<details class="fos-board__group fos-board__fold"><summary>期限なし(ガントに出ません)<span>${undated.length}</span></summary><ul class="fos-trows">${undated.map(boardRow).join('')}</ul></details>` : ''}
     <p class="fos-gantt__legend"><span><i class="fos-gantt__sw"></i>開始日から期限</span><span><i class="fos-gantt__sw is-implied"></i>開始日なし(作った日から)</span><span><i class="fos-gantt__sw is-late"></i>遅れ(期限から今日まで)</span><span>開始日と期限は、タスクを開いて変えられます</span></p>
   </div>`;
 }
+// ───────── 自分だけの優先順位(緊急×重要) ─────────
+// 自分が担当の家のタスクと、自分の仕事のタスクを4つの箱に分ける。緊急は期限から決める(遅れ・3日以内)。重要は自分で☆を付ける
+const MATRIX = [
+  ['do', '今やる', '急ぐ・大事'],
+  ['plan', '予定を立てる', '急がない・大事'],
+  ['quick', 'さっと片付けるか頼む', '急ぐ・大事ではない'],
+  ['later', 'あとで・やめる', '急がない・大事ではない'],
+];
+function matrixRow(x) {
+  const open = x.work ? `data-work-open="${x.wid}"` : `data-task-open="${x.id}"`;
+  return `<li class="fos-trow fos-trow--star" ${open}>
+    <button class="fos-star ${x.important ? 'is-on' : ''}" type="button" ${x.work ? `data-star-work="${x.wid}"` : `data-star="${x.id}"`} data-on="${x.important ? 1 : 0}" aria-label="${x.important ? '重要を外す' : '重要にする'}" aria-pressed="${!!x.important}">${svg('M12 3.8l2.5 5.2 5.7.7-4.2 3.9 1.1 5.6L12 16.4l-5.1 2.8 1.1-5.6-4.2-3.9 5.7-.7z')}</button>
+    <div class="fos-trow__main">
+      <div class="fos-trow__title">${x.work ? `<span class="fos-trow__work fos-trow__work--sm" aria-hidden="true">${svg(ICON_WORK)}</span>` : deptDot(x.department)}<span>${esc(x.title)}</span></div>
+      <div class="fos-trow__meta">${x.work ? '<span class="fos-badge">仕事</span>' : ''}${dueTag(x) || '<span class="fos-due">期限なし</span>'}${taskState(x) === 'doing' ? '<span class="fos-badge fos-badge--doing">進行中</span>' : ''}${x.waiting ? '<span class="fos-badge">返事待ち</span>' : ''}</div>
+    </div>
+  </li>`;
+}
+function matrixBody(rows) {
+  const t = today(), soon = addDays(t, 3);
+  const mine = rows.filter((x) => x.status === 'open' && x.assignee === state.ctx.me.name);
+  const box = (x) => {
+    const urgent = x.progress !== 'someday' && x.due_date && x.due_date <= soon;
+    return x.important ? (urgent ? 'do' : 'plan') : urgent ? 'quick' : 'later';
+  };
+  const by = (k) => mine.filter((x) => box(x) === k).sort((a, b) => String(a.due_date ?? '9').localeCompare(String(b.due_date ?? '9')));
+  return `<div class="fos-matrix">
+    <p class="fos-matrix__lead">自分が担当の家のタスクと、自分の仕事のタスクです。急ぐかどうかは期限で決め(遅れ・3日以内)、大事なものには☆を付けます。この並びは自分にだけ見えます。</p>
+    <div class="fos-matrix__grid">${MATRIX.map(([k, l, sub]) => { const xs = by(k); return `<section class="fos-matrix__box fos-matrix__box--${k}"><h3>${l}<small>${sub}</small><span>${xs.length}</span></h3>${xs.length ? `<ul class="fos-trows">${xs.map(matrixRow).join('')}</ul>` : '<p class="fos-matrix__none">なし</p>'}</section>`; }).join('')}</div>
+  </div>`;
+}
+
 // 今日の列が左の端から2日目に来るように横に動かす
 function scrollGanttToToday(root, smooth = false) {
   const sc = root.querySelector('.fos-gantt__scroll'), g = root.querySelector('.fos-gantt');
@@ -1714,7 +1775,7 @@ function scrollGanttToToday(root, smooth = false) {
 
 async function viewTasks(main) {
   // 開いたときは自分のタスクだけ(「全員」に切り替えられる)。並べ方はホームのタスクタブと同じ期限ごとのボード(「表」に切り替えられる。覚えておく)
-  const filt = { q: '', dept: '', who: state.ctx.me.name, done: false, view: ['table', 'gantt'].includes(localStorage.getItem('fos-tasks-view')) ? localStorage.getItem('fos-tasks-view') : 'board' };
+  const filt = { q: '', dept: '', who: state.ctx.me.name, done: false, view: ['table', 'gantt', 'matrix'].includes(localStorage.getItem('fos-tasks-view')) ? localStorage.getItem('fos-tasks-view') : 'board' };
   main.innerHTML = `
     ${pageHead('タスク', '', 'タスク')}
     <section class="fos-card fos-card--pad fos-filter" id="t-filter">
@@ -1725,35 +1786,42 @@ async function viewTasks(main) {
       <div class="fos-filter__row"><span class="fos-filter__label">部門</span><div class="fos-chips" id="f-dept"></div></div>
       <div class="fos-filter__row"><span class="fos-filter__label">担当</span><div class="fos-seg" id="f-who"></div></div>
       <div class="fos-filter__row"><span class="fos-filter__label">状態</span><div class="fos-seg" id="f-done"><button class="is-active" data-v="">未完了</button><button data-v="1">完了も出す</button></div></div>
-      <div class="fos-filter__row"><span class="fos-filter__label">表示</span><div class="fos-seg" id="f-view"><button class="${filt.view === 'board' ? 'is-active' : ''}" data-v="board">期限ごと</button><button class="${filt.view === 'table' ? 'is-active' : ''}" data-v="table">表</button><button class="${filt.view === 'gantt' ? 'is-active' : ''}" data-v="gantt">ガント</button></div></div>
+      <div class="fos-filter__row"><span class="fos-filter__label">表示</span><div class="fos-seg" id="f-view"><button class="${filt.view === 'board' ? 'is-active' : ''}" data-v="board">期限ごと</button><button class="${filt.view === 'table' ? 'is-active' : ''}" data-v="table">表</button><button class="${filt.view === 'gantt' ? 'is-active' : ''}" data-v="gantt">ガント</button><button class="${filt.view === 'matrix' ? 'is-active' : ''}" data-v="matrix">優先順位</button></div></div>
       </div>
       ${addTaskForm()}
     </section>
     <section class="fos-card" id="task-table"></section>`;
 
-  let all = [];
+  let all = [], work = [];
   const paint = () => {
     const me = state.ctx.me.name;
     const whoOk = (x) => !filt.who || (filt.who === '@req' ? x.created_by === me && x.assignee !== me : x.assignee === filt.who);
     // 「未完了」のときも、ボードには この7日で完了したものを たたんで出す。件数・部門の数・表は未完了だけ
-    const pool = filt.done ? all : all.filter((x) => x.status === 'open');
-    const hit = (x) => (!filt.dept || x.department === filt.dept) && whoOk(x) && (!filt.q || x.title.includes(filt.q));
+    // 仕事のタスク(件名を隠したもの)も同じに並べる。部門の「仕事」で仕事だけに絞れる
+    const pool = [...(filt.done ? all : all.filter((x) => x.status === 'open')), ...work];
+    const deptOk = (x) => !filt.dept || (filt.dept === '仕事' ? x.work : x.department === filt.dept);
+    const hit = (x) => deptOk(x) && whoOk(x) && (!filt.q || x.title.includes(filt.q));
     const rows = pool.filter(hit);
     $('#count').innerHTML = `<strong>${rows.length}</strong> 件`;
     // 狭い画面では条件をたたんで、いまの条件だけを1行で見せる
     $('#f-sum').textContent = [filt.who === '@req' ? '自分が依頼' : filt.who ? (filt.who === state.ctx.me.name ? '自分' : filt.who) : '全員', filt.dept || '', filt.done ? '完了も' : '未完了', `${rows.length}件`].filter(Boolean).join(' · ');
     const waiting = filt.who === '@req' ? 0 : all.filter((x) => x.status === 'open' && x.created_by === me && x.assignee !== me).length;
     if (filt.view === 'gantt') { $('#task-table').innerHTML = ganttBody(rows); scrollGanttToToday($('#task-table')); }
-    else $('#task-table').innerHTML = filt.view === 'table' ? taskRows(rows) : `<div class="fos-board">${boardBody(all.filter(hit), {
+    else if (filt.view === 'matrix') $('#task-table').innerHTML = matrixBody(pool.filter((x) => deptOk(x) && (!filt.q || x.title.includes(filt.q))));
+    else $('#task-table').innerHTML = filt.view === 'table' ? taskRows(rows) : `<div class="fos-board">${boardBody([...all, ...work].filter(hit), {
       empty: filt.q || filt.dept ? '条件に合うタスクはありません' : filt.who === '@req' ? '人に頼んでいるタスクはありません' : 'まだ済んでいないタスクはありません',
       doneLabel: filt.done ? '完了' : 'この7日で完了',
       extra: waiting ? `<button type="button" data-req><strong>${waiting}</strong>依頼中</button>` : '',
     })}</div>`;
     const n = (d) => pool.filter((x) => x.department === d).length;
     $('#f-dept').innerHTML = `<button class="fos-chip ${!filt.dept ? 'is-active' : ''}" data-v="">すべて</button>` +
-      DEPTS.filter((d) => state.isParent || d.key !== 'finance').map((d) => `<button class="fos-chip ${filt.dept === d.name ? 'is-active' : ''}" data-v="${d.name}">${deptDot(d.name)}${d.name}<span class="fos-chip__n">${n(d.name)}</span></button>`).join('');
+      DEPTS.filter((d) => state.isParent || d.key !== 'finance').map((d) => `<button class="fos-chip ${filt.dept === d.name ? 'is-active' : ''}" data-v="${d.name}">${deptDot(d.name)}${d.name}<span class="fos-chip__n">${n(d.name)}</span></button>`).join('') +
+      (work.length ? `<button class="fos-chip ${filt.dept === '仕事' ? 'is-active' : ''}" data-v="仕事"><span class="fos-dot" style="--dot:${WORK_COLOR}"></span>仕事<span class="fos-chip__n">${work.length}</span></button>` : '');
   };
-  const load = async () => { all = await api('list_tasks', filt.done ? { include_done: true } : { done_since: addDays(today(), -7) }); paint(); };
+  const load = async () => {
+    const [ts, ws] = await Promise.all([api('list_tasks', filt.done ? { include_done: true } : { done_since: addDays(today(), -7) }), api('list_work_tasks', {}).catch(() => [])]);
+    all = ts; work = ws.map(workAsTask); paint();
+  };
   $('#f-who').innerHTML = `<button class="${!filt.who ? 'is-active' : ''}" data-v="">全員</button>` + state.ctx.family.map((m) => `<button class="${filt.who === m.name ? 'is-active' : ''}" data-v="${esc(m.name)}">${esc(m.name)}${m.name === state.ctx.me.name ? '(自分)' : ''}</button>`).join('') + `<button class="${filt.who === '@req' ? 'is-active' : ''}" data-v="@req">自分が依頼</button>`;
   const seg = (id, fn) => $(id).addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; $(id).querySelectorAll('button').forEach((x) => x.classList.toggle('is-active', x === b)); fn(b.dataset.v); });
   seg('#f-who', (v) => { filt.who = v; paint(); });
@@ -1762,6 +1830,25 @@ async function viewTasks(main) {
   // ボードの「依頼中」: 担当を「自分が依頼」にする。ガントの「今日」: 今日のところまで動かす
   $('#task-table').addEventListener('click', (e) => {
     if (e.target.closest('[data-gantt-today]')) { scrollGanttToToday($('#task-table'), true); return; }
+    // 優先順位の☆: 重要の印を付ける・外す
+    const star = e.target.closest('[data-star], [data-star-work]');
+    if (star) {
+      const on = star.dataset.on !== '1';
+      (star.dataset.starWork ? api('set_work_task', { id: +star.dataset.starWork, important: on }) : api('update_task', { id: +star.dataset.star, important: on }))
+        .then(() => { toast(on ? '重要にしました' : '重要を外しました'); return load(); }).catch((err) => toast(err.message, true));
+      return;
+    }
+    // 仕事のタスク: 本人は件名と元の番号を見て☆を付け外しでき、ほかの人には中身を出さない
+    const w = e.target.closest('[data-work-open]');
+    if (w && !e.target.closest('button:not([data-work-open])')) {
+      const x = work.find((y) => y.wid === +w.dataset.workOpen); if (!x) return;
+      if (x.masked) { toast(`${x.assignee}さんの仕事のタスクです(中身は本人だけが見られます)`); return; }
+      askChoice(`${x.title}\n${x.due_date ? `期日 ${md(x.due_date)}` : '期日なし'}${x.start_date ? ` · 着手 ${md(x.start_date)}` : ''}\n直すのは元のタスク(${x.key ?? ''})で。ここでは重要の印だけ変えられます`,
+        [{ value: 'star', label: x.important ? '重要を外す' : '重要にする', primary: true }])
+        .then((v) => v === 'star' && api('set_work_task', { id: x.wid, important: !x.important }).then(() => { toast(x.important ? '重要を外しました' : '重要にしました'); return load(); }))
+        .catch((err) => toast(err.message, true));
+      return;
+    }
     if (!e.target.closest('[data-req]')) return;
     filt.who = '@req';
     $('#f-who').querySelectorAll('button').forEach((x) => x.classList.toggle('is-active', x.dataset.v === '@req'));

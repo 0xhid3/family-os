@@ -2213,3 +2213,35 @@ section.fos-card:not(.fos-card--pad) > .fos-skel, .fos-feed .fos-skel--feed { pa
   .fos-gantt { --gd: 28px; --gl: 8.5rem; padding: 14px 14px 16px; }
   .fos-gantt__range { font-size: 18px; }
 }
+
+/* 仕事のタスク(件名は本人だけ。src/work-tasks.ts): チェックの代わりに鞄の印 */
+.fos-trow__work { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 7px; background: color-mix(in srgb, #6e6e80 14%, var(--layer)); color: #6e6e80; }
+.fos-trow__work svg, .fos-tag svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.fos-trow__work--sm { width: 18px; height: 18px; border-radius: 6px; flex: none; }
+.fos-trow__work--sm svg { width: 12px; height: 12px; }
+.fos-table__row--work { cursor: pointer; }
+/* ガントのまとまりの見出し(家族の用事・仕事)。左の列だけに書き、横に動かしても残す */
+.fos-gantt__row--group { cursor: default; }
+.fos-gantt__row--group .fos-gantt__label { padding-top: 14px; padding-bottom: 6px; color: var(--text2); font-size: 12px; font-weight: 700; letter-spacing: 0.04em; }
+.fos-gantt__row--group .fos-gantt__label span { display: inline-flex; align-items: center; gap: 6px; }
+.fos-gantt__row--group .fos-gantt__label b { padding: 0 7px; border-radius: 999px; background: var(--layer3); font-size: 11px; font-weight: 600; }
+.fos-gantt__row--group .fos-gantt__track { min-height: 0; }
+.fos-gantt__row--group:hover > * { background-color: var(--layer) !important; }
+/* 自分だけの優先順位: 緊急×重要の4つの箱。☆で重要にする */
+.fos-matrix { display: grid; gap: 14px; padding: 18px 20px 20px; }
+.fos-matrix__lead { margin: 0; color: var(--text2); font-size: 12.5px; line-height: 1.6; }
+.fos-matrix__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.fos-matrix__box { display: grid; align-content: start; gap: 8px; min-width: 0; }
+.fos-matrix__box h3 { display: flex; align-items: baseline; gap: 8px; margin: 0; font-size: 15px; font-weight: 700; }
+.fos-matrix__box h3 small { color: var(--text2); font-size: 11.5px; font-weight: 500; }
+.fos-matrix__box h3 span { margin-left: auto; padding: 0 8px; border-radius: 999px; background: var(--layer3); color: var(--text2); font-size: 11.5px; font-weight: 600; }
+.fos-matrix__box--do h3 { color: var(--neg); }
+.fos-matrix__none { margin: 0; padding: 14px; border: 1px dashed var(--border2); border-radius: 14px; color: var(--text2); font-size: 12.5px; text-align: center; }
+.fos-star { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; background: none; color: var(--border2); cursor: pointer; }
+.fos-star svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; }
+.fos-star.is-on { color: #e8a200; }
+.fos-star.is-on svg { fill: currentColor; }
+@media (max-width: 760px) {
+  .fos-matrix { padding: 14px 14px 16px; }
+  .fos-matrix__grid { grid-template-columns: minmax(0, 1fr); }
+}
