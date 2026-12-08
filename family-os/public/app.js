@@ -1648,7 +1648,7 @@ function wireAddTask(root, reload) {
 // 横に日付、縦にタスク。棒は開始日から期限まで(開始日がないときは、作った日から期限まで を薄く)。色は部門。
 // 遅れているタスクは、期限から今日までを赤い斜線でつなぐ。期限のないタスクは棒にできないので、下にたたんで並べる。
 // 見える範囲は、タスクのある日と今日の前後に合わせて週ごとに広げ(今日の60日前から120日先まで)、開いたら今日のところまで横に動かす
-const GANTT_DAY = 26;   // 1日の幅(px)。CSS の --gd と同じ
+const GANTT_DAY = 30;   // 1日の幅(px)。CSS の --gd と同じ(スマホの幅では 28。動かすときは CSS から読む)
 const dayIdx = (from, d) => Math.round((Date.parse(d) - Date.parse(from)) / 86400000);
 function ganttBody(rows) {
   const t = today();
@@ -1669,7 +1669,7 @@ function ganttBody(rows) {
   const head = Array.from({ length: days }, (_, i) => {
     const d = addDays(from, i), dd = +d.slice(8);
     const wd = new Date(d + 'T00:00:00Z').getUTCDay();
-    return `<span class="fos-gantt__day ${wd === 0 || wd === 6 ? 'is-off' : ''} ${d === t ? 'is-today' : ''}">${i === 0 || dd === 1 ? `<b>${+d.slice(5, 7)}月</b>` : ''}${dd}<i>${'日月火水木金土'[wd]}</i></span>`;
+    return `<span class="fos-gantt__day ${wd === 0 || wd === 6 ? 'is-off' : ''} ${d === t ? 'is-today' : ''}">${i === 0 || dd === 1 ? `<b>${+d.slice(5, 7)}月</b>` : ''}<i>${'日月火水木金土'[wd]}</i><span>${dd}</span></span>`;
   }).join('');
   const bar = ({ x, s, e, implied }) => {
     const done = x.status !== 'open', late = !done && e < t;
@@ -1692,15 +1692,14 @@ function ganttBody(rows) {
       <div class="fos-gantt__track">${bar(r)}</div></div>`;
   };
   return `<div class="fos-gantt" style="--days:${days};--t:${ti >= 0 && ti < days ? ti : -99}">
-    <div class="fos-gantt__bar-top"><span class="fos-gantt__range">${md(from)}〜${md(end)}</span>
-      <span class="fos-gantt__legend"><span><i class="fos-gantt__sw"></i>開始日から期限</span><span><i class="fos-gantt__sw is-implied"></i>開始日なし(作った日から)</span><span><i class="fos-gantt__sw is-late"></i>遅れ</span></span>
+    <div class="fos-gantt__bar-top"><span class="fos-gantt__range">${+t.slice(5, 7)}月<small>${md(from)}〜${md(end)}</small></span>
       <button class="fos-btn fos-btn--ghost fos-btn--sm" type="button" data-gantt-today>今日</button></div>
     ${dated.length ? `<div class="fos-gantt__scroll"><div class="fos-gantt__grid">
       <div class="fos-gantt__row fos-gantt__row--head"><div class="fos-gantt__label">やること</div><div class="fos-gantt__track fos-gantt__days">${head}</div></div>
       ${dated.map(row).join('')}
     </div></div>` : emptyState('期限のあるタスクはありません')}
     ${undated.length ? `<details class="fos-board__group fos-board__fold"><summary>期限なし(ガントに出ません)<span>${undated.length}</span></summary><ul class="fos-trows">${undated.map(boardRow).join('')}</ul></details>` : ''}
-    <p class="fos-gantt__hint">開始日と期限は、タスクを開いて変えられます</p>
+    <p class="fos-gantt__legend"><span><i class="fos-gantt__sw"></i>開始日から期限</span><span><i class="fos-gantt__sw is-implied"></i>開始日なし(作った日から)</span><span><i class="fos-gantt__sw is-late"></i>遅れ(期限から今日まで)</span><span>開始日と期限は、タスクを開いて変えられます</span></p>
   </div>`;
 }
 // 今日の列が左の端から2日目に来るように横に動かす
@@ -1709,7 +1708,8 @@ function scrollGanttToToday(root, smooth = false) {
   if (!sc || !g) return;
   const ti = +getComputedStyle(g).getPropertyValue('--t');
   if (ti < 0) return;
-  sc.scrollTo({ left: Math.max(0, (ti - 2) * GANTT_DAY), behavior: smooth ? 'smooth' : 'auto' });
+  const gd = parseFloat(getComputedStyle(g).getPropertyValue('--gd')) || GANTT_DAY;
+  sc.scrollTo({ left: Math.max(0, (ti - 2) * gd), behavior: smooth ? 'smooth' : 'auto' });
 }
 
 async function viewTasks(main) {
