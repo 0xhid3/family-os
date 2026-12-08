@@ -1674,10 +1674,19 @@ function wireAddTask(root, reload) {
 // ───────── タスクのガント ─────────
 // 横に日付、縦にタスク。棒は開始日から期限まで(開始日がないときは、作った日から期限まで を薄く)。色は部門。
 // 遅れているタスクは、期限から今日までを赤い斜線でつなぐ。期限のないタスクは棒にできないので、下にたたんで並べる。
-// 見える範囲は、タスクのある日と今日の前後に合わせて週ごとに広げ(今日の60日前から120日先まで)、開いたら今日のところまで横に動かす
-const GANTT_DAY = 30;   // 1日の幅(px)。CSS の --gd と同じ(スマホの幅では 28。動かすときは CSS から読む)
+// 目盛りは 日・週・月・四半期 から選ぶ(覚えておく)。見える範囲は、タスクのある日と今日の前後に合わせて目盛りごとに広げ、開いたら今日のところまで横に動かす
+// gd は1日の幅(px)。日の目盛りだけは CSS の --gd(スマホでは 28)を使う。back・fwd は今日から広げる上限、minBack・minFwd はいつも見せる幅(日数)
+const GANTT_DAY = 30;
+const GANTT_SCALES = {
+  day: { label: '日', back: 60, fwd: 120, minBack: 7, minFwd: 21 },
+  week: { label: '週', gd: 8, back: 120, fwd: 365, minBack: 14, minFwd: 56 },
+  month: { label: '月', gd: 2.4, back: 365, fwd: 730, minBack: 31, minFwd: 150 },
+  quarter: { label: '四半期', gd: 0.8, back: 730, fwd: 1095, minBack: 92, minFwd: 365 },
+};
 const dayIdx = (from, d) => Math.round((Date.parse(d) - Date.parse(from)) / 86400000);
-function ganttBody(rows) {
+const monthAdd = (ymd, n) => { const d = new Date(ymd.slice(0, 8) + '01T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 10); };
+function ganttBody(rows, scale = 'day') {
+  const sc = GANTT_SCALES[scale] ?? GANTT_SCALES.day;
   const t = today();
   const dated = rows.filter((x) => x.due_date).map((x) => {
     const made = String(x.created_at ?? '').slice(0, 10) || x.due_date;
@@ -1687,17 +1696,33 @@ function ganttBody(rows) {
   }).sort((a, b) => a.s.localeCompare(b.s) || a.e.localeCompare(b.e));
   const undated = rows.filter((x) => !x.due_date);
   const clampD = (d, lo, hi) => (d < lo ? lo : d > hi ? hi : d);
-  const lo = clampD([addDays(t, -7), ...dated.map((r) => r.s)].sort()[0], addDays(t, -60), t);
-  const hi = clampD([addDays(t, 21), ...dated.map((r) => r.e)].sort().at(-1), t, addDays(t, 120));
-  const from = addDays(lo, -((new Date(lo + 'T00:00:00Z').getUTCDay() + 6) % 7));   // 月曜から
-  const days = Math.ceil((dayIdx(from, hi) + 1) / 7) * 7;
-  const end = addDays(from, days - 1);
+  const lo = clampD([addDays(t, -sc.minBack), ...dated.map((r) => r.s)].sort()[0], addDays(t, -sc.back), t);
+  const hi = clampD([addDays(t, sc.minFwd), ...dated.map((r) => r.e)].sort().at(-1), t, addDays(t, sc.fwd));
+  // 日・週は月曜から週ごと、月は月の1日から月末まで、四半期は 1・4・7・10月の1日から
+  const qStart = (d) => monthAdd(d, -((+d.slice(5, 7) - 1) % 3));
+  const from = scale === 'month' ? monthAdd(lo, 0) : scale === 'quarter' ? qStart(lo)
+    : addDays(lo, -((new Date(lo + 'T00:00:00Z').getUTCDay() + 6) % 7));
+  const end = scale === 'month' ? addDays(monthAdd(hi, 1), -1) : scale === 'quarter' ? addDays(monthAdd(qStart(hi), 3), -1)
+    : addDays(from, Math.ceil((dayIdx(from, hi) + 1) / 7) * 7 - 1);
+  const days = dayIdx(from, end) + 1;
   const ti = dayIdx(from, t);
-  const head = Array.from({ length: days }, (_, i) => {
+  // 見出し: 日は1日ずつ(曜日と日付)。週・月・四半期は区切りごとの帯にして、今日を含む区切りを赤くする
+  const segs = [];
+  if (scale === 'week') for (let i = 0; i < days; i += 7) { const d = addDays(from, i); segs.push({ s: i, n: 7, label: md(d), mark: i === 0 || d.slice(5, 7) !== addDays(d, -7).slice(5, 7) ? `${+d.slice(5, 7)}月` : '' }); }
+  if (scale === 'month' || scale === 'quarter') {
+    const step = scale === 'month' ? 1 : 3;
+    for (let d = from; d <= end; d = monthAdd(d, step)) {
+      const m = +d.slice(5, 7), s = dayIdx(from, d);
+      segs.push({ s, n: dayIdx(d, monthAdd(d, step)), label: step === 1 ? `${m}月` : `${m}〜${m + 2}月`, mark: s === 0 || m === 1 ? `${d.slice(0, 4)}年` : '' });
+    }
+  }
+  const head = scale === 'day' ? Array.from({ length: days }, (_, i) => {
     const d = addDays(from, i), dd = +d.slice(8);
     const wd = new Date(d + 'T00:00:00Z').getUTCDay();
     return `<span class="fos-gantt__day ${wd === 0 || wd === 6 ? 'is-off' : ''} ${d === t ? 'is-today' : ''}">${i === 0 || dd === 1 ? `<b>${+d.slice(5, 7)}月</b>` : ''}<i>${'日月火水木金土'[wd]}</i><span>${dd}</span></span>`;
-  }).join('');
+  }).join('') : segs.map((g) => `<span class="fos-gantt__seg ${ti >= g.s && ti < g.s + g.n ? 'is-today' : ''}" style="--s:${g.s};--n:${g.n}">${g.mark ? `<b>${g.mark}</b>` : ''}<span>${g.label}</span></span>`).join('');
+  // 本文の下地: 日は土日を薄く塗り、ほかは区切りに細い線。今日の赤い縦線もここに引く(スマホで件名の行をまたいでも途切れない)
+  const bg = `<div class="fos-gantt__bg ${scale === 'day' ? 'is-day' : ''}" aria-hidden="true">${segs.filter((g) => g.s > 0).map((g) => `<i style="--s:${g.s}"></i>`).join('')}<b></b></div>`;
   const bar = ({ x, s, e, implied }) => {
     const done = x.status !== 'open', late = !done && e < t;
     const si = Math.max(0, dayIdx(from, s)), ei = Math.min(days - 1, dayIdx(from, e));
@@ -1714,18 +1739,22 @@ function ganttBody(rows) {
   const row = (r) => {
     const x = r.x, late = x.status === 'open' && r.e < t;
     return `<div class="fos-gantt__row ${x.status !== 'open' ? 'is-done' : ''} ${x.work ? 'is-work' : ''}" ${x.work ? `data-work-open="${x.wid}"` : `data-task-open="${x.id}"`}>
-      <div class="fos-gantt__label"><span class="fos-gantt__title">${x.work ? `<span class="fos-dot" style="--dot:${WORK_COLOR}"></span>` : deptDot(x.department)}<span>${esc(x.title)}</span></span>
-        <span class="fos-gantt__meta">${x.assignee ? `${esc(x.assignee === state.ctx.me.name ? '自分' : x.assignee)} · ` : ''}<span class="${late ? 'is-late' : ''}">${md(r.e)}まで</span>${taskState(x) === 'doing' ? ' · 進行中' : ''}${x.waiting ? ' · 返事待ち' : ''}</span></div>
+      <div class="fos-gantt__label"><span class="fos-gantt__title" title="${esc(x.title)}">${x.work ? `<span class="fos-dot" style="--dot:${WORK_COLOR}"></span>` : deptDot(x.department)}<span>${esc(x.title)}</span></span>
+        <span class="fos-gantt__meta"><span class="${late ? 'is-late' : ''}">${md(r.e)}まで</span>${x.assignee ? ` · ${esc(x.assignee === state.ctx.me.name ? '自分' : x.assignee)}` : ''}${taskState(x) === 'doing' ? ' · 進行中' : ''}${x.waiting ? ' · 返事待ち' : ''}</span></div>
       <div class="fos-gantt__track">${bar(r)}</div></div>`;
   };
-  return `<div class="fos-gantt" style="--days:${days};--t:${ti >= 0 && ti < days ? ti : -99}">
-    <div class="fos-gantt__bar-top"><span class="fos-gantt__range">${+t.slice(5, 7)}月<small>${md(from)}〜${md(end)}</small></span>
+  const fine = scale === 'day' || scale === 'week';
+  return `<div class="fos-gantt" data-scale="${scale}" style="--days:${days};--t:${ti >= 0 && ti < days ? ti : -99}${sc.gd ? `;--gd:${sc.gd}px;--in:1px` : ''}">
+    <div class="fos-gantt__bar-top"><span class="fos-gantt__range">${fine ? `${+t.slice(5, 7)}月` : `${t.slice(0, 4)}年`}<small>${md(from)}〜${md(end)}</small></span>
+      <div class="fos-seg fos-gantt__scale" role="group" aria-label="目盛り">${Object.entries(GANTT_SCALES).map(([k, v]) => `<button type="button" class="${k === scale ? 'is-active' : ''}" data-gantt-scale="${k}" aria-pressed="${k === scale}">${v.label}</button>`).join('')}</div>
       <button class="fos-btn fos-btn--ghost fos-btn--sm" type="button" data-gantt-today>今日</button></div>
     ${dated.length ? `<div class="fos-gantt__scroll"><div class="fos-gantt__grid">
-      <div class="fos-gantt__row fos-gantt__row--head"><div class="fos-gantt__label">やること</div><div class="fos-gantt__track fos-gantt__days">${head}</div></div>
+      <div class="fos-gantt__row fos-gantt__row--head"><div class="fos-gantt__label">やること</div><div class="fos-gantt__track ${scale === 'day' ? 'fos-gantt__days' : 'fos-gantt__segs'}">${head}</div></div>
+      <div class="fos-gantt__body">${bg}
       ${dated.some((r) => r.x.work) && dated.some((r) => !r.x.work)
         ? [['家族の用事', dated.filter((r) => !r.x.work)], ['仕事', dated.filter((r) => r.x.work)]].map(([l, rs]) => `<div class="fos-gantt__row fos-gantt__row--group"><div class="fos-gantt__label"><span>${l}<b>${rs.length}</b></span></div><div class="fos-gantt__track"></div></div>${rs.map(row).join('')}`).join('')
         : dated.map(row).join('')}
+      </div>
     </div></div>` : emptyState('期限のあるタスクはありません')}
     ${undated.length ? `<details class="fos-board__group fos-board__fold"><summary>期限なし(ガントに出ません)<span>${undated.length}</span></summary><ul class="fos-trows">${undated.map(boardRow).join('')}</ul></details>` : ''}
     <p class="fos-gantt__legend"><span><i class="fos-gantt__sw"></i>開始日から期限</span><span><i class="fos-gantt__sw is-implied"></i>開始日なし(作った日から)</span><span><i class="fos-gantt__sw is-late"></i>遅れ(期限から今日まで)</span><span>開始日と期限は、タスクを開いて変えられます</span></p>
@@ -1763,19 +1792,23 @@ function matrixBody(rows) {
   </div>`;
 }
 
-// 今日の列が左の端から2日目に来るように横に動かす
+// 今日が左の端から少し入ったところに来るように横に動かす(日の目盛りは2日目、ほかは見える幅の2割)
 function scrollGanttToToday(root, smooth = false) {
   const sc = root.querySelector('.fos-gantt__scroll'), g = root.querySelector('.fos-gantt');
   if (!sc || !g) return;
   const ti = +getComputedStyle(g).getPropertyValue('--t');
   if (ti < 0) return;
   const gd = parseFloat(getComputedStyle(g).getPropertyValue('--gd')) || GANTT_DAY;
-  sc.scrollTo({ left: Math.max(0, (ti - 2) * gd), behavior: smooth ? 'smooth' : 'auto' });
+  const tr = sc.querySelector('.fos-gantt__row--head .fos-gantt__track');
+  const gl = tr ? tr.getBoundingClientRect().left - sc.querySelector('.fos-gantt__grid').getBoundingClientRect().left : 0;
+  const pad = g.dataset.scale === 'day' ? 2 * gd : (sc.clientWidth - gl) * 0.2;
+  sc.scrollTo({ left: Math.max(0, ti * gd - pad), behavior: smooth ? 'smooth' : 'auto' });
 }
 
 async function viewTasks(main) {
   // 開いたときは自分のタスクだけ(「全員」に切り替えられる)。並べ方はホームのタスクタブと同じ期限ごとのボード(「表」に切り替えられる。覚えておく)
   const filt = { q: '', dept: '', who: state.ctx.me.name, done: false, view: ['table', 'gantt', 'matrix'].includes(localStorage.getItem('fos-tasks-view')) ? localStorage.getItem('fos-tasks-view') : 'board' };
+  filt.scale = GANTT_SCALES[localStorage.getItem('fos-gantt-scale')] ? localStorage.getItem('fos-gantt-scale') : 'day';
   main.innerHTML = `
     ${pageHead('タスク', '', 'タスク')}
     <section class="fos-card fos-card--pad fos-filter" id="t-filter">
@@ -1806,7 +1839,7 @@ async function viewTasks(main) {
     // 狭い画面では条件をたたんで、いまの条件だけを1行で見せる
     $('#f-sum').textContent = [filt.who === '@req' ? '自分が依頼' : filt.who ? (filt.who === state.ctx.me.name ? '自分' : filt.who) : '全員', filt.dept || '', filt.done ? '完了も' : '未完了', `${rows.length}件`].filter(Boolean).join(' · ');
     const waiting = filt.who === '@req' ? 0 : all.filter((x) => x.status === 'open' && x.created_by === me && x.assignee !== me).length;
-    if (filt.view === 'gantt') { $('#task-table').innerHTML = ganttBody(rows); scrollGanttToToday($('#task-table')); }
+    if (filt.view === 'gantt') { $('#task-table').innerHTML = ganttBody(rows, filt.scale); scrollGanttToToday($('#task-table')); }
     else if (filt.view === 'matrix') $('#task-table').innerHTML = matrixBody(pool.filter((x) => deptOk(x) && (!filt.q || x.title.includes(filt.q))));
     else $('#task-table').innerHTML = filt.view === 'table' ? taskRows(rows) : `<div class="fos-board">${boardBody([...all, ...work].filter(hit), {
       empty: filt.q || filt.dept ? '条件に合うタスクはありません' : filt.who === '@req' ? '人に頼んでいるタスクはありません' : 'まだ済んでいないタスクはありません',
@@ -1830,6 +1863,8 @@ async function viewTasks(main) {
   // ボードの「依頼中」: 担当を「自分が依頼」にする。ガントの「今日」: 今日のところまで動かす
   $('#task-table').addEventListener('click', (e) => {
     if (e.target.closest('[data-gantt-today]')) { scrollGanttToToday($('#task-table'), true); return; }
+    const gs = e.target.closest('[data-gantt-scale]');
+    if (gs) { filt.scale = gs.dataset.ganttScale; try { localStorage.setItem('fos-gantt-scale', filt.scale); } catch {} paint(); return; }
     // 優先順位の☆: 重要の印を付ける・外す
     const star = e.target.closest('[data-star], [data-star-work]');
     if (star) {
