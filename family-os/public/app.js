@@ -1582,7 +1582,8 @@ async function openTaskPanel(id, onChange) {
       <div class="fos-panel__props">
         ${stateSelect(t).replace('data-state=', 'data-p-state=')}
         <select class="fos-select--sm" data-p-assignee ${ro ? 'disabled' : ''} aria-label="担当"><option value="">担当なし</option>${state.ctx.family.map((m) => `<option ${m.name === t.assignee ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select>
-        <label class="fos-panel__due"><span class="fos-muted">期日</span><input type="date" data-p-due value="${esc(t.due_date ?? '')}" ${ro ? 'disabled' : ''}></label>
+        <label class="fos-panel__due"><span class="fos-muted">開始</span><input type="date" data-p-start value="${esc(t.start_date ?? '')}" ${t.due_date ? `max="${t.due_date}"` : ''} ${ro ? 'disabled' : ''}></label>
+        <label class="fos-panel__due"><span class="fos-muted">期日</span><input type="date" data-p-due value="${esc(t.due_date ?? '')}" ${t.start_date ? `min="${t.start_date}"` : ''} ${ro ? 'disabled' : ''}></label>
         ${t.recurrence ? `<span class="fos-badge">${{ daily: '毎日', weekly: '毎週', monthly: '毎月', yearly: '毎年' }[t.recurrence]}</span>` : ''}
         ${t.kind === 'shopping' ? '<span class="fos-badge">買い物</span>' : ''}
       </div>
@@ -1606,6 +1607,7 @@ async function openTaskPanel(id, onChange) {
     panel.querySelector('[data-p-state]').onchange = (e) => save(stateArgs(e.target.value), `「${TASK_STATES.find(([k]) => k === e.target.value)[1]}」にしました`);
     panel.querySelector('[data-p-assignee]').onchange = (e) => save({ assignee: e.target.value || '' }, '担当を変えました');
     panel.querySelector('[data-p-due]').onchange = (e) => save({ due_date: e.target.value || null }, '期日を変えました');
+    panel.querySelector('[data-p-start]').onchange = (e) => save({ start_date: e.target.value || null }, '開始日を変えました');
     panel.querySelector('[data-p-save-notes]')?.addEventListener('click', () => save({ notes: panel.querySelector('[data-p-notes]').value.trim() || null }, 'メモを保存しました'));
     const form = panel.querySelector('[data-p-comment]');
     wireMention(form.body);
@@ -1642,9 +1644,77 @@ function wireAddTask(root, reload) {
   };
 }
 
+// ───────── タスクのガント ─────────
+// 横に日付、縦にタスク。棒は開始日から期限まで(開始日がないときは、作った日から期限まで を薄く)。色は部門。
+// 遅れているタスクは、期限から今日までを赤い斜線でつなぐ。期限のないタスクは棒にできないので、下にたたんで並べる。
+// 見える範囲は、タスクのある日と今日の前後に合わせて週ごとに広げ(今日の60日前から120日先まで)、開いたら今日のところまで横に動かす
+const GANTT_DAY = 26;   // 1日の幅(px)。CSS の --gd と同じ
+const dayIdx = (from, d) => Math.round((Date.parse(d) - Date.parse(from)) / 86400000);
+function ganttBody(rows) {
+  const t = today();
+  const dated = rows.filter((x) => x.due_date).map((x) => {
+    const made = String(x.created_at ?? '').slice(0, 10) || x.due_date;
+    let s = x.start_date || (made < x.due_date ? made : x.due_date);
+    if (s > x.due_date) s = x.due_date;
+    return { x, s, e: x.due_date, implied: !x.start_date };
+  }).sort((a, b) => a.s.localeCompare(b.s) || a.e.localeCompare(b.e));
+  const undated = rows.filter((x) => !x.due_date);
+  const clampD = (d, lo, hi) => (d < lo ? lo : d > hi ? hi : d);
+  const lo = clampD([addDays(t, -7), ...dated.map((r) => r.s)].sort()[0], addDays(t, -60), t);
+  const hi = clampD([addDays(t, 21), ...dated.map((r) => r.e)].sort().at(-1), t, addDays(t, 120));
+  const from = addDays(lo, -((new Date(lo + 'T00:00:00Z').getUTCDay() + 6) % 7));   // 月曜から
+  const days = Math.ceil((dayIdx(from, hi) + 1) / 7) * 7;
+  const end = addDays(from, days - 1);
+  const ti = dayIdx(from, t);
+  const head = Array.from({ length: days }, (_, i) => {
+    const d = addDays(from, i), dd = +d.slice(8);
+    const wd = new Date(d + 'T00:00:00Z').getUTCDay();
+    return `<span class="fos-gantt__day ${wd === 0 || wd === 6 ? 'is-off' : ''} ${d === t ? 'is-today' : ''}">${i === 0 || dd === 1 ? `<b>${+d.slice(5, 7)}月</b>` : ''}${dd}<i>${'日月火水木金土'[wd]}</i></span>`;
+  }).join('');
+  const bar = ({ x, s, e, implied }) => {
+    const done = x.status !== 'open', late = !done && e < t;
+    const si = Math.max(0, dayIdx(from, s)), ei = Math.min(days - 1, dayIdx(from, e));
+    const color = deptByName(x.department)?.color ?? '#8e8e93';
+    let h = '';
+    if (ei >= 0 && si <= days - 1) {
+      h += `<span class="fos-gantt__bar ${implied ? 'is-implied' : ''} ${done ? 'is-done' : ''} ${s < from ? 'is-cutl' : ''} ${e > end ? 'is-cutr' : ''}" style="--s:${si};--e:${ei};--c:${color}" title="${esc(`${md(s)}〜${md(e)}${implied ? '(開始日なし。作った日から)' : ''}`)}"></span>`;
+    } else {
+      h += `<span class="fos-gantt__off ${e > end ? 'is-r' : ''}">${e > end ? `${md(s)}〜 ›` : `‹ 〜${md(e)}`}</span>`;
+    }
+    if (late) h += `<span class="fos-gantt__late" style="--s:${Math.max(0, dayIdx(from, e) + 1)};--e:${Math.min(days - 1, ti)}" title="${esc(`${dayIdx(e, t)}日遅れ`)}"></span>`;
+    return h;
+  };
+  const row = (r) => {
+    const x = r.x, late = x.status === 'open' && r.e < t;
+    return `<div class="fos-gantt__row ${x.status !== 'open' ? 'is-done' : ''}" data-task-open="${x.id}">
+      <div class="fos-gantt__label"><span class="fos-gantt__title">${deptDot(x.department)}<span>${esc(x.title)}</span></span>
+        <span class="fos-gantt__meta">${x.assignee ? `${esc(x.assignee === state.ctx.me.name ? '自分' : x.assignee)} · ` : ''}<span class="${late ? 'is-late' : ''}">${md(r.e)}まで</span>${taskState(x) === 'doing' ? ' · 進行中' : ''}</span></div>
+      <div class="fos-gantt__track">${bar(r)}</div></div>`;
+  };
+  return `<div class="fos-gantt" style="--days:${days};--t:${ti >= 0 && ti < days ? ti : -99}">
+    <div class="fos-gantt__bar-top"><span class="fos-gantt__range">${md(from)}〜${md(end)}</span>
+      <span class="fos-gantt__legend"><span><i class="fos-gantt__sw"></i>開始日から期限</span><span><i class="fos-gantt__sw is-implied"></i>開始日なし(作った日から)</span><span><i class="fos-gantt__sw is-late"></i>遅れ</span></span>
+      <button class="fos-btn fos-btn--ghost fos-btn--sm" type="button" data-gantt-today>今日</button></div>
+    ${dated.length ? `<div class="fos-gantt__scroll"><div class="fos-gantt__grid">
+      <div class="fos-gantt__row fos-gantt__row--head"><div class="fos-gantt__label">やること</div><div class="fos-gantt__track fos-gantt__days">${head}</div></div>
+      ${dated.map(row).join('')}
+    </div></div>` : emptyState('期限のあるタスクはありません')}
+    ${undated.length ? `<details class="fos-board__group fos-board__fold"><summary>期限なし(ガントに出ません)<span>${undated.length}</span></summary><ul class="fos-trows">${undated.map(boardRow).join('')}</ul></details>` : ''}
+    <p class="fos-gantt__hint">開始日と期限は、タスクを開いて変えられます</p>
+  </div>`;
+}
+// 今日の列が左の端から2日目に来るように横に動かす
+function scrollGanttToToday(root, smooth = false) {
+  const sc = root.querySelector('.fos-gantt__scroll'), g = root.querySelector('.fos-gantt');
+  if (!sc || !g) return;
+  const ti = +getComputedStyle(g).getPropertyValue('--t');
+  if (ti < 0) return;
+  sc.scrollTo({ left: Math.max(0, (ti - 2) * GANTT_DAY), behavior: smooth ? 'smooth' : 'auto' });
+}
+
 async function viewTasks(main) {
   // 開いたときは自分のタスクだけ(「全員」に切り替えられる)。並べ方はホームのタスクタブと同じ期限ごとのボード(「表」に切り替えられる。覚えておく)
-  const filt = { q: '', dept: '', who: state.ctx.me.name, done: false, view: localStorage.getItem('fos-tasks-view') === 'table' ? 'table' : 'board' };
+  const filt = { q: '', dept: '', who: state.ctx.me.name, done: false, view: ['table', 'gantt'].includes(localStorage.getItem('fos-tasks-view')) ? localStorage.getItem('fos-tasks-view') : 'board' };
   main.innerHTML = `
     ${pageHead('タスク', '', 'タスク')}
     <section class="fos-card fos-card--pad fos-filter" id="t-filter">
@@ -1655,7 +1725,7 @@ async function viewTasks(main) {
       <div class="fos-filter__row"><span class="fos-filter__label">部門</span><div class="fos-chips" id="f-dept"></div></div>
       <div class="fos-filter__row"><span class="fos-filter__label">担当</span><div class="fos-seg" id="f-who"></div></div>
       <div class="fos-filter__row"><span class="fos-filter__label">状態</span><div class="fos-seg" id="f-done"><button class="is-active" data-v="">未完了</button><button data-v="1">完了も出す</button></div></div>
-      <div class="fos-filter__row"><span class="fos-filter__label">表示</span><div class="fos-seg" id="f-view"><button class="${filt.view === 'board' ? 'is-active' : ''}" data-v="board">期限ごと</button><button class="${filt.view === 'table' ? 'is-active' : ''}" data-v="table">表</button></div></div>
+      <div class="fos-filter__row"><span class="fos-filter__label">表示</span><div class="fos-seg" id="f-view"><button class="${filt.view === 'board' ? 'is-active' : ''}" data-v="board">期限ごと</button><button class="${filt.view === 'table' ? 'is-active' : ''}" data-v="table">表</button><button class="${filt.view === 'gantt' ? 'is-active' : ''}" data-v="gantt">ガント</button></div></div>
       </div>
       ${addTaskForm()}
     </section>
@@ -1673,7 +1743,8 @@ async function viewTasks(main) {
     // 狭い画面では条件をたたんで、いまの条件だけを1行で見せる
     $('#f-sum').textContent = [filt.who === '@req' ? '自分が依頼' : filt.who ? (filt.who === state.ctx.me.name ? '自分' : filt.who) : '全員', filt.dept || '', filt.done ? '完了も' : '未完了', `${rows.length}件`].filter(Boolean).join(' · ');
     const waiting = filt.who === '@req' ? 0 : all.filter((x) => x.status === 'open' && x.created_by === me && x.assignee !== me).length;
-    $('#task-table').innerHTML = filt.view === 'table' ? taskRows(rows) : `<div class="fos-board">${boardBody(all.filter(hit), {
+    if (filt.view === 'gantt') { $('#task-table').innerHTML = ganttBody(rows); scrollGanttToToday($('#task-table')); }
+    else $('#task-table').innerHTML = filt.view === 'table' ? taskRows(rows) : `<div class="fos-board">${boardBody(all.filter(hit), {
       empty: filt.q || filt.dept ? '条件に合うタスクはありません' : filt.who === '@req' ? '人に頼んでいるタスクはありません' : 'まだ済んでいないタスクはありません',
       doneLabel: filt.done ? '完了' : 'この7日で完了',
       extra: waiting ? `<button type="button" data-req><strong>${waiting}</strong>依頼中</button>` : '',
@@ -1688,8 +1759,9 @@ async function viewTasks(main) {
   seg('#f-who', (v) => { filt.who = v; paint(); });
   seg('#f-done', async (v) => { filt.done = !!v; await load(); });
   seg('#f-view', (v) => { filt.view = v; localStorage.setItem('fos-tasks-view', v); paint(); });
-  // ボードの「依頼中」: 担当を「自分が依頼」にする
+  // ボードの「依頼中」: 担当を「自分が依頼」にする。ガントの「今日」: 今日のところまで動かす
   $('#task-table').addEventListener('click', (e) => {
+    if (e.target.closest('[data-gantt-today]')) { scrollGanttToToday($('#task-table'), true); return; }
     if (!e.target.closest('[data-req]')) return;
     filt.who = '@req';
     $('#f-who').querySelectorAll('button').forEach((x) => x.classList.toggle('is-active', x.dataset.v === '@req'));
