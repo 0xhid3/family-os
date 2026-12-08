@@ -2158,60 +2158,83 @@ section.fos-card:not(.fos-card--pad) > .fos-skel, .fos-feed .fos-skel--feed { pa
 .fos-mentionfield.is-composing > .fos-mentionfield__hl { visibility: hidden; }
 
 /* タスクのガント(Apple のカレンダーに寄せる): 枠は細い線だけ、棒は丸いカプセル、今日は赤い丸の日付と縦の細い赤線。
-   左にやること(横に動かしても残す)、右に日付の列。1日の幅 --gd は app.js の GANTT_DAY と同じ */
-.fos-gantt { --gd: 30px; --gl: 12rem; --hair: color-mix(in srgb, var(--text) 9%, transparent); display: grid; gap: 14px; padding: 18px 20px 20px; }
-.fos-gantt__bar-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+   左にやること(横に動かしても残す。件名は1行)、右に日付の列。1日の幅 --gd は日の目盛りのとき app.js の GANTT_DAY と同じ。
+   週・月・四半期の目盛りでは app.js が --gd を細くし、棒の端の余白 --in を 1px にする */
+.fos-gantt { --gd: 30px; --gl: 15rem; --in: 4px; --hair: color-mix(in srgb, var(--text) 9%, transparent); display: grid; gap: 14px; padding: 18px 20px 20px; }
+.fos-gantt__bar-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .fos-gantt__range { font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
 .fos-gantt__range small { margin-left: 6px; color: var(--text2); font-size: 13px; font-weight: 500; letter-spacing: 0; }
-.fos-gantt__bar-top .fos-btn { margin-left: auto; }
-.fos-gantt__scroll { overflow-x: auto; border-top: 1px solid var(--hair); border-bottom: 1px solid var(--hair); overscroll-behavior-x: contain; scrollbar-width: thin; }
+.fos-gantt__scale { margin-left: auto; }
+.fos-gantt__scale > button { height: 28px; padding: 0 11px; }
+.fos-gantt__scroll { overflow-x: auto; container-type: inline-size; border-top: 1px solid var(--hair); border-bottom: 1px solid var(--hair); overscroll-behavior-x: contain; scrollbar-width: thin; }
 .fos-gantt__grid { width: calc(var(--gl) + var(--gd) * var(--days)); }
+.fos-gantt__body { position: relative; }
 .fos-gantt__row { display: grid; grid-template-columns: var(--gl) calc(var(--gd) * var(--days)); cursor: pointer; }
-.fos-gantt__row + .fos-gantt__row { border-top: 1px solid var(--hair); }
-.fos-gantt__row:not(.fos-gantt__row--head):hover > .fos-gantt__label,
-.fos-gantt__row:not(.fos-gantt__row--head):hover > .fos-gantt__track { background-color: color-mix(in srgb, var(--text) 3%, var(--layer)); }
-.fos-gantt__label { position: sticky; left: 0; z-index: 4; display: grid; align-content: center; gap: 1px; min-width: 0; padding: 9px 14px 9px 2px; background: var(--layer); box-shadow: 1px 0 0 var(--hair); }
-.fos-gantt__title { display: flex; align-items: flex-start; gap: 8px; min-width: 0; font-size: 14px; font-weight: 500; line-height: 1.3; letter-spacing: -0.005em; }
-.fos-gantt__title .fos-dot { margin-top: 5px; }
-.fos-gantt__title > span:last-child { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.fos-gantt__row + .fos-gantt__row, .fos-gantt__body { border-top: 1px solid var(--hair); }
+.fos-gantt__row:not(.fos-gantt__row--head):not(.fos-gantt__row--group):hover > .fos-gantt__track { background-color: color-mix(in srgb, var(--text) 3%, transparent); }
+.fos-gantt__row:not(.fos-gantt__row--head):not(.fos-gantt__row--group):hover > .fos-gantt__label { background-color: color-mix(in srgb, var(--text) 3%, var(--layer)); }
+.fos-gantt__label { position: sticky; left: 0; z-index: 4; display: grid; align-content: center; gap: 1px; min-width: 0; padding: 8px 14px 8px 2px; background: var(--layer); box-shadow: 1px 0 0 var(--hair); }
+.fos-gantt__title { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; font-weight: 500; line-height: 1.35; letter-spacing: -0.005em; }
+.fos-gantt__title .fos-dot { flex: none; }
+.fos-gantt__title > span:last-child { overflow: hidden; min-width: 0; white-space: nowrap; text-overflow: ellipsis; }
 .fos-gantt__meta { overflow: hidden; padding-left: 16px; color: var(--text2); font-size: 11.5px; white-space: nowrap; text-overflow: ellipsis; }
 .fos-gantt__meta .is-late { color: var(--neg); font-weight: 600; }
 .fos-gantt__row.is-done .fos-gantt__title { color: var(--text2); text-decoration: line-through; text-decoration-color: var(--border2); }
-/* 日付の列: 土日はごく薄く塗る(見える範囲はいつも月曜から)。今日は縦の細い赤線 */
-.fos-gantt__track { position: relative; min-height: 50px;
-  background-image: repeating-linear-gradient(90deg, transparent 0 calc(var(--gd) * 5), color-mix(in srgb, var(--text) 2.5%, transparent) calc(var(--gd) * 5) calc(var(--gd) * 7)); }
-.fos-gantt__track::before { content: ''; position: absolute; top: 0; bottom: 0; left: calc(var(--gd) * var(--t) + var(--gd) / 2 - 0.75px); width: 1.5px; background: var(--neg); opacity: 0.85; pointer-events: none; z-index: 1; }
+.fos-gantt__track { position: relative; min-height: 44px; }
+/* 本文の下地(行の後ろに敷く): 日の目盛りは土日をごく薄く塗り(見える範囲はいつも月曜から)、ほかは区切りに細い線。今日は縦の細い赤線 */
+.fos-gantt__bg { position: absolute; top: 0; bottom: 0; left: var(--gl); width: calc(var(--gd) * var(--days)); pointer-events: none; }
+.fos-gantt__bg.is-day { background-image: repeating-linear-gradient(90deg, transparent 0 calc(var(--gd) * 5), color-mix(in srgb, var(--text) 2.5%, transparent) calc(var(--gd) * 5) calc(var(--gd) * 7)); }
+.fos-gantt__bg i { position: absolute; top: 0; bottom: 0; left: calc(var(--gd) * var(--s)); width: 1px; background: var(--hair); }
+.fos-gantt__bg b { position: absolute; top: 0; bottom: 0; left: calc(var(--gd) * var(--t) + var(--gd) / 2 - 0.75px); width: 1.5px; background: var(--neg); opacity: 0.85; }
 .fos-gantt__row--head { cursor: default; }
 .fos-gantt__row--head .fos-gantt__label { align-content: end; padding-bottom: 8px; color: var(--text2); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; }
-.fos-gantt__days { display: grid; grid-template-columns: repeat(var(--days), var(--gd)); min-height: 0; }
-.fos-gantt__days::before { display: none; }
+.fos-gantt__row--head .fos-gantt__track { min-height: 0; }
+.fos-gantt__days { display: grid; grid-template-columns: repeat(var(--days), var(--gd)); }
 .fos-gantt__day { position: relative; display: grid; align-content: end; justify-items: center; gap: 2px; padding: 20px 0 6px; font-variant-numeric: tabular-nums; }
+.fos-gantt__day.is-off { background: color-mix(in srgb, var(--text) 2.5%, transparent); }
 .fos-gantt__day i { color: var(--text2); font-size: 10px; font-style: normal; font-weight: 500; }
 .fos-gantt__day span { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; color: var(--text); font-size: 13px; font-weight: 500; }
 .fos-gantt__day.is-off span { color: var(--text2); }
 .fos-gantt__day.is-today i { color: var(--neg); font-weight: 700; }
 .fos-gantt__day.is-today span { background: var(--neg); color: #fff; font-weight: 700; }
 .fos-gantt__day b { position: absolute; top: 2px; left: 4px; color: var(--text); font-size: 11px; font-weight: 700; white-space: nowrap; }
-/* 棒: 丸いカプセル。開始日がないものは、作った日の側を透かして期限の側を濃くする。範囲の外へ続くものは端を角にする */
-.fos-gantt__bar, .fos-gantt__late { position: absolute; top: 50%; left: calc(var(--gd) * var(--s) + 4px); width: calc(var(--gd) * (var(--e) - var(--s) + 1) - 8px); }
+/* 週・月・四半期の見出し: 区切りごとの帯。年や月の変わり目は上に小さく書く。今日を含む区切りは赤い字 */
+.fos-gantt__segs { height: 50px; }
+.fos-gantt__seg { position: absolute; top: 0; bottom: 0; left: calc(var(--gd) * var(--s)); width: calc(var(--gd) * var(--n)); display: grid; align-content: end; padding: 0 0 8px 6px; box-shadow: inset 1px 0 0 var(--hair); font-variant-numeric: tabular-nums; }
+.fos-gantt__seg span { overflow: hidden; color: var(--text); font-size: 13px; font-weight: 500; white-space: nowrap; }
+.fos-gantt__seg b { position: absolute; top: 4px; left: 6px; color: var(--text); font-size: 11px; font-weight: 700; white-space: nowrap; }
+.fos-gantt__seg.is-today span { color: var(--neg); font-weight: 700; }
+/* 棒: 丸いカプセルを平らな色で。開始日がないもの(作った日から)は同じ色を薄く。範囲の外へ続くものは端を角にする。細い目盛りでも 6px は残す */
+.fos-gantt__bar, .fos-gantt__late { position: absolute; top: 50%; left: calc(var(--gd) * var(--s) + var(--in)); width: max(6px, calc(var(--gd) * (var(--e) - var(--s) + 1) - var(--in) * 2)); }
 .fos-gantt__bar { z-index: 2; height: 20px; margin-top: -10px; border-radius: 10px; background: var(--c); box-shadow: inset 0 0 0 0.5px color-mix(in srgb, #000 12%, transparent); }
-.fos-gantt__bar.is-implied { background: linear-gradient(90deg, color-mix(in srgb, var(--c) 6%, transparent), color-mix(in srgb, var(--c) 55%, transparent) 75%, var(--c)); box-shadow: none; }
+.fos-gantt__bar.is-implied { background: color-mix(in srgb, var(--c) 38%, var(--layer)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 45%, transparent); }
 .fos-gantt__bar.is-done { background: color-mix(in srgb, var(--text) 14%, transparent); box-shadow: none; }
 .fos-gantt__bar.is-cutl { border-top-left-radius: 0; border-bottom-left-radius: 0; left: calc(var(--gd) * var(--s)); }
 .fos-gantt__bar.is-cutr { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 /* 遅れ: 期限から今日まで細い赤線でつなぎ、今日のところに赤い点 */
-.fos-gantt__late { z-index: 2; height: 2px; margin-top: -1px; left: calc(var(--gd) * var(--s) - 4px); width: calc(var(--gd) * (var(--e) - var(--s)) + var(--gd) / 2 + 4px); border-radius: 1px; background: var(--neg); }
+.fos-gantt__late { z-index: 2; height: 2px; margin-top: -1px; left: calc(var(--gd) * var(--s) - var(--in)); width: calc(var(--gd) * (var(--e) - var(--s)) + var(--gd) / 2 + var(--in)); border-radius: 1px; background: var(--neg); }
 .fos-gantt__late::after { content: ''; position: absolute; right: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--neg); }
 .fos-gantt__off { position: absolute; top: 50%; left: 8px; transform: translateY(-50%); color: var(--text2); font-size: 11.5px; white-space: nowrap; }
 .fos-gantt__off.is-r { left: auto; right: 8px; }
 .fos-gantt__legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; color: var(--text2); font-size: 11.5px; }
 .fos-gantt__legend > span { display: inline-flex; align-items: center; gap: 6px; }
 .fos-gantt__sw { display: inline-block; width: 18px; height: 8px; border-radius: 4px; background: var(--text2); }
-.fos-gantt__sw.is-implied { background: linear-gradient(90deg, transparent, var(--text2)); }
+.fos-gantt__sw.is-implied { background: color-mix(in srgb, var(--text2) 38%, var(--layer)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text2) 45%, transparent); }
 .fos-gantt__sw.is-late { height: 2px; border-radius: 1px; background: var(--neg); }
+/* スマホ: 左の列をやめ、件名と期限を棒の上に1行で書く(横に動かしても左に残す)。件名は画面の幅まで使える */
 @media (max-width: 600px) {
-  .fos-gantt { --gd: 28px; --gl: 8.5rem; padding: 14px 14px 16px; }
+  .fos-gantt { --gd: 28px; --gl: 0px; padding: 14px 14px 16px; }
   .fos-gantt__range { font-size: 18px; }
+  .fos-gantt__row { grid-template-columns: calc(var(--gd) * var(--days)); }
+  .fos-gantt__row--head .fos-gantt__label { display: none; }
+  .fos-gantt__label { display: flex; align-items: baseline; gap: 8px; justify-self: start; max-width: calc(100cqw - 4px); padding: 8px 8px 0 2px; box-shadow: none; }
+  .fos-gantt__title { flex: 0 1 auto; }
+  .fos-gantt__meta { flex: 0 8 auto; min-width: 5.8em; padding-left: 0; }
+  .fos-gantt__range small { display: none; }
+  .fos-gantt__scale > button { padding: 0 9px; }
+  .fos-gantt__track { min-height: 30px; }
+  .fos-gantt__bar { height: 16px; margin-top: -8px; border-radius: 8px; }
+  .fos-gantt__row--group .fos-gantt__label { padding-bottom: 0; }
 }
 
 /* 仕事のタスク(件名は本人だけ。src/work-tasks.ts): チェックの代わりに鞄の印 */
@@ -2226,7 +2249,6 @@ section.fos-card:not(.fos-card--pad) > .fos-skel, .fos-feed .fos-skel--feed { pa
 .fos-gantt__row--group .fos-gantt__label span { display: inline-flex; align-items: center; gap: 6px; }
 .fos-gantt__row--group .fos-gantt__label b { padding: 0 7px; border-radius: 999px; background: var(--layer3); font-size: 11px; font-weight: 600; }
 .fos-gantt__row--group .fos-gantt__track { min-height: 0; }
-.fos-gantt__row--group:hover > * { background-color: var(--layer) !important; }
 /* 自分だけの優先順位: 緊急×重要の4つの箱。☆で重要にする */
 .fos-matrix { display: grid; gap: 14px; padding: 18px 20px 20px; }
 .fos-matrix__lead { margin: 0; color: var(--text2); font-size: 12.5px; line-height: 1.6; }
