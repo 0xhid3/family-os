@@ -10,12 +10,13 @@ const AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 export const reminderToolSpecs: ToolSpec[] = [
   {
     name: 'add_reminder',
-    description: '時刻を決めたリマインドを登録する(家族みんな)。「明日15時に〇〇リマインドして」「金曜の朝8時に〇〇を思い出させて」と頼まれたら使う。時刻になると、相手の画面のベル(と通知を許可した端末)に届く(10分ごとに見るので最大10分遅れる)。LINE には送らない。',
+    description: '時刻を決めたリマインドを登録する(家族みんな)。「明日15時に〇〇リマインドして」「金曜の朝8時に〇〇を思い出させて」と頼まれたら使う。時刻になると、相手の画面のベル(と通知を許可した端末)に届く(10分ごとに見るので最大10分遅れる)。LINE には送らない。タスクのリマインドなら task_id を入れる(知らせを押すとそのタスクが開く)。',
     parameters: S({
       text: str('知らせる文(例: 保育園の書類を出す)'),
       at: str('知らせる日時。日本時間の YYYY-MM-DDTHH:MM'),
       for: { type: 'array', items: { type: 'string' }, description: '知らせる家族の名前(省略すると自分)' },
-      url: str('押したときに開く画面(#/tasks など。省略可)'),
+      task_id: int('関係するタスクの id(list_tasks で調べる)。入れると、知らせを押したときにそのタスクが開く'),
+      url: str('押したときに開く画面(#/tasks など。省略可。task_id があればそちらを使う)'),
     }, ['text', 'at']),
   },
   {
@@ -41,7 +42,17 @@ export const reminderHandlers: Record<string, Handler> = {
     const names: unknown[] = Array.isArray(a.for) && a.for.length ? a.for : ['自分'];
     const ids: number[] = [];
     for (const n of names) { const m = await resolveMember(ctx, n); if (m && !ids.includes(m.id)) ids.push(m.id); }
-    const url = typeof a.url === 'string' && a.url.startsWith('#/') ? a.url.slice(0, 200) : null;
+    let url = typeof a.url === 'string' && a.url.startsWith('#/') ? a.url.slice(0, 200) : null;
+    if (a.task_id != null && a.task_id !== '') {
+      const t = await getRow<{ id: number }>(ctx.env, 'tasks', Number(a.task_id));
+      url = `#/tasks/${t.id}`;
+    } else if (!url) {
+      // task_id がなくても、文に名前が入っているやりかけのタスクが1つだけなら、そのタスクに結び付ける
+      const hits = (await ctx.env.DB.prepare(
+        `SELECT id FROM tasks WHERE status = 'open' AND length(title) >= 4 AND instr(?, title) > 0 LIMIT 2`,
+      ).bind(text).all<{ id: number }>()).results;
+      if (hits.length === 1) url = `#/tasks/${hits[0].id}`;
+    }
     const made: number[] = [];
     for (const id of ids) {
       const r = await ctx.env.DB.prepare(
@@ -49,7 +60,7 @@ export const reminderHandlers: Record<string, Handler> = {
       ).bind(id, text, at, url, ctx.me.id).first<{ id: number }>();
       made.push(r!.id);
     }
-    return { ok: true, ids: made, at };
+    return { ok: true, ids: made, at, ...(url ? { opens: url } : {}) };
   },
 
   async list_reminders(ctx, a) {
