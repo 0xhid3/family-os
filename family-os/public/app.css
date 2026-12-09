@@ -1936,12 +1936,10 @@ section.fos-card:not(.fos-card--pad) > .fos-skel, .fos-feed .fos-skel--feed { pa
     bottom: calc(12px + env(safe-area-inset-bottom)); border-radius: 22px; padding-bottom: 20px;
   }
 }
-/* 一覧と詳しい表示を左右に並べる(タスクの詳しい表示を、一覧に重ねず右に出す。一覧はそのまま押せる) */
+/* タブレット: タスクの詳しい表示は、一覧の右側に重ねて出す(一覧の幅は変えないので潰れない。見えている左側はそのまま押せる) */
 @media (min-width: 760px) and (max-width: 1180px) {
-  .fos-panel { top: var(--bar-h); z-index: 20; width: clamp(340px, 46vw, 520px); box-shadow: none; border-left: 1px solid var(--border); }
+  .fos-panel { top: var(--bar-h); z-index: 20; width: clamp(340px, 46vw, 520px); border-left: 1px solid var(--border); }
   .fos-panel-scrim { display: none; }
-  .fos-main { transition: margin 0.2s; }
-  body:has(.fos-panel.is-open) .fos-main { margin-right: clamp(340px, 46vw, 520px); }
   body:has(.fos-panel.is-open) .fos-filter { right: calc(clamp(340px, 46vw, 520px) + 16px); }
 }
 /* ホーム: 開いた画面では、タイムラインと「今日」を左右に並べる */
@@ -1956,8 +1954,6 @@ section.fos-card:not(.fos-card--pad) > .fos-skel, .fos-feed .fos-skel--feed { pa
   .fos-aside { position: sticky; top: calc(var(--bar-h) + 16px); }
   .fos-cal-layout { grid-template-columns: minmax(0, 1fr) 300px; }
   .fos-cal__day { min-height: 68px; }
-  /* タスクの詳しい表示を右に出しているときは、一覧が細くなるので縦に積む */
-  body:has(.fos-panel.is-open) .fos-home, body:has(.fos-panel.is-open) .fos-cal-layout { grid-template-columns: minmax(0, 1fr); }
 }
 /* ホーム(横にした開いた Fold・タッチのタブレット): 高さが低いので
    - 右の列(今日・もうすぐ・部門)は、画面の高さに収めて列の中でスクロールする(長いと下が見えないため)。主なページは左のメニューと同じなので出さない
