@@ -2240,19 +2240,7 @@ section.fos-card:not(.fos-card--pad) > .fos-skel, .fos-feed .fos-skel--feed { pa
   .fos-gantt__row--group .fos-gantt__label { padding-bottom: 0; }
 }
 
-/* 仕事のタスク(件名は本人だけ。src/work-tasks.ts): チェックの代わりに鞄の印 */
-.fos-trow__work { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 7px; background: color-mix(in srgb, #6e6e80 14%, var(--layer)); color: #6e6e80; }
-.fos-trow__work svg, .fos-tag svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
-.fos-trow__work--sm { width: 18px; height: 18px; border-radius: 6px; flex: none; }
-.fos-trow__work--sm svg { width: 12px; height: 12px; }
-.fos-table__row--work { cursor: pointer; }
-/* ガントのまとまりの見出し(家族の用事・仕事)。左の列だけに書き、横に動かしても残す */
-.fos-gantt__row--group { cursor: default; }
-.fos-gantt__row--group .fos-gantt__label { padding-top: 14px; padding-bottom: 6px; color: var(--text2); font-size: 12px; font-weight: 700; letter-spacing: 0.04em; }
-.fos-gantt__row--group .fos-gantt__label span { display: inline-flex; align-items: center; gap: 6px; }
-.fos-gantt__row--group .fos-gantt__label b { padding: 0 7px; border-radius: 999px; background: var(--layer3); font-size: 11px; font-weight: 600; }
-.fos-gantt__row--group .fos-gantt__track { min-height: 0; }
-/* 自分だけの優先順位: 緊急×重要の4つの箱。☆で重要にする */
+/* タスクの「優先順位」: 緊急×重要の4つの箱。☆で重要にする */
 .fos-matrix { display: grid; gap: 14px; padding: 18px 20px 20px; }
 .fos-matrix__lead { margin: 0; color: var(--text2); font-size: 12.5px; line-height: 1.6; }
 .fos-matrix__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
