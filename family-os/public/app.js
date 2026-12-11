@@ -563,6 +563,13 @@ async function route() {
   const [head, arg] = path.split('/');
   // 育児記録: #/baby/<タブ>。タブのない #/baby は、前に開いていたタブ
   if (head === 'baby' && BABY_TABS.some(([k]) => k === arg)) babyState.tab = arg;
+  // 知らせから開く育児日記: #/baby/day/<日付>/<子の名前>
+  if (head === 'baby') {
+    const [, , d, who] = path.split('/');
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d ?? '') && d <= today()) babyState.day = d;
+    const kid = who && decodeURIComponent(who);
+    if (kid && state.ctx?.family.some((f) => f.role === '子' && f.name === kid)) babyState.member = kid;
+  }
   markNav(path === '' ? 'home' : head === 'albums' ? 'albums' : head === 'routines' ? 'routines' : head === 'finance' ? `finance/${arg || 'pl'}` : head === 'baby' ? `baby/${babyState.tab}` : path);
   const main = $('#main');
   const stopSkel = watchSkeletons(main);
@@ -6695,8 +6702,10 @@ async function bellLoad() {
   c.textContent = bell.unread > 99 ? '99+' : String(bell.unread);
   $('#bell-btn').setAttribute('aria-label', bell.unread ? `通知(未読 ${bell.unread}件)` : '通知');
   if (navigator.setAppBadge) (bell.unread ? navigator.setAppBadge(bell.unread) : navigator.clearAppBadge()).catch(() => {});
-  if (!$('#bell-panel').hidden) bellPaint();
+  // 開いている一覧は、中身が変わったときだけ描き直す(押している最中に描き直すと、押したことが消えるため)
+  if (!$('#bell-panel').hidden && bellSig() !== bell.painted) bellPaint();
 }
+const bellSig = () => (bell.items ?? []).map((n) => `${n.id}:${n.read_at ? 1 : 0}`).join(',');
 
 async function bellRead(body) {
   await apiJSON('POST', '/api/notifications/read', body).catch(() => {});
@@ -6704,6 +6713,7 @@ async function bellRead(body) {
 }
 
 function bellPaint() {
+  bell.painted = bellSig();
   const panel = $('#bell-panel');
   const list = bell.items.length
     ? `<ul class="fos-bell__list">${bell.items.map((n) => `
@@ -6718,9 +6728,13 @@ function bellPaint() {
     <div class="fos-bell__foot" id="bell-push"></div>`;
   $('#bell-all')?.addEventListener('click', () => bellRead({ all: true }));
   $('#bell-prefs')?.addEventListener('click', () => bellClose());
-  panel.querySelectorAll('.fos-bell__item').forEach((a) => a.addEventListener('click', () => {
+  // 押したら、その画面を開く(いま開いている画面と同じでも開き直す)
+  panel.querySelectorAll('.fos-bell__item').forEach((a) => a.addEventListener('click', (e) => {
+    e.preventDefault();
     bellClose();
     if (a.classList.contains('is-unread')) bellRead({ ids: [Number(a.dataset.id)] });
+    const to = a.getAttribute('href') || '#/';
+    if (location.hash === to || (to === '#/' && !location.hash)) route(); else location.hash = to;
   }));
   pushPaint();
 }
