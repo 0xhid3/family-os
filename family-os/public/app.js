@@ -1159,7 +1159,7 @@ async function mountThread(box, th, { placeholder = '返信を書く', submit = 
   let picked = [];         // 書く欄で選んだ、まだ送っていないファイル
   const paint = (cs, waiting = false) => {
     box.innerHTML = `${cs.map((c) => replyRow({ by: c.by, body: c.body, at: c.created_at, files: files.get(c.id) })).join('')}
-      ${waiting ? `<div class="fos-reply fos-reply--typing">${personAv(SECRETARY)}<div class="fos-reply__body"><div class="fos-post__meta"><strong>${SECRETARY}</strong></div><div class="fos-reply__text"><span class="fos-typing"><i></i><i></i><i></i></span>返信を考えています</div></div></div>` : ''}
+      ${waiting ? `<div class="fos-reply fos-reply--typing">${personAv(SECRETARY)}<div class="fos-reply__body"><div class="fos-post__meta"><strong>${SECRETARY}</strong></div><div class="fos-reply__text"><span class="fos-typing"><i></i><i></i><i></i></span><span class="fos-ai-text">返信を考えています</span></div></div></div>` : ''}
       <form class="fos-reply fos-reply--form">${personAv(state.ctx?.me?.name)}<div class="fos-reply__body fos-thread__form"><label class="fos-iconbtn fos-thread__attach" title="写真・動画・ファイルを付ける" aria-label="写真・動画・ファイルを付ける">${svg(CLIP_ICON)}<input type="file" multiple accept="image/*,video/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt" hidden></label><textarea name="body" rows="1" placeholder="${esc(placeholder)}"></textarea><button class="fos-btn fos-btn--primary fos-btn--sm">${esc(submit)}</button></div><div class="fos-thread__picked" hidden></div></form>`;
     const form = box.querySelector('form');
     const ta = form.body;
@@ -2512,7 +2512,7 @@ function minutesRecorder(el, opts) {
         <p class="fos-muted fos-rec__note">録音中は画面を閉じたり、ほかのアプリに切り替えたりしないでください(止まります)。</p>${text}`;
       const t = el.querySelector('.fos-rec__text'); if (t) t.scrollTop = t.scrollHeight;
     } else {
-      el.innerHTML = `<div class="fos-rec__row"><span class="fos-spinner"></span><strong>${esc(progress)}</strong></div>${text}`;
+      el.innerHTML = `<div class="fos-rec__row"><span class="fos-ai-spark" aria-hidden="true"></span><strong class="fos-ai-text">${esc(progress)}</strong></div>${text}`;
     }
   };
   const transcribe = (samples, at) => {
