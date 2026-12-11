@@ -109,7 +109,7 @@ const ITEM_SQL: Record<string, string> = {
 export async function itemOf(env: Env, th: string): Promise<Item | null> {
   const [k] = th.split(':');
   const id = Number(th.split(':').pop());
-  type R = { o1: number | null; o2: number | null; title: string | null; album?: number };
+  type R = { o1: number | null; o2: number | null; title: string | null; album?: number; day?: string; who?: string };
   const own = (r: R | null) => [r?.o1, r?.o2].filter((x): x is number => typeof x === 'number');
   if (k === 'task') {
     const r = await env.DB.prepare(`SELECT created_by AS o1, assignee_id AS o2, title FROM tasks WHERE id = ?`).bind(id).first<R>();
@@ -126,7 +126,7 @@ export async function itemOf(env: Env, th: string): Promise<Item | null> {
   const type = th.slice(5, th.lastIndexOf(':'));
   let r: R | null = null;
   if (type === 'baby_diary') {
-    r = await env.DB.prepare(`SELECT updated_by AS o1, NULL AS o2, '育児日記' AS title FROM baby_diary WHERE member_id = ? AND cast(replace(day, '-', '') AS INTEGER) % 100000 = ?`)
+    r = await env.DB.prepare(`SELECT d.updated_by AS o1, NULL AS o2, '育児日記' AS title, d.day, m.name AS who FROM baby_diary d JOIN members m ON m.id = d.member_id WHERE d.member_id = ? AND cast(replace(d.day, '-', '') AS INTEGER) % 100000 = ?`)
       .bind(Math.floor(id / 100000), id % 100000).first<R>();
   } else if (type.startsWith('meeting_')) {
     r = await env.DB.prepare(`SELECT created_by AS o1, NULL AS o2, content AS title FROM meeting_items WHERE id = ?`).bind(id).first<R>();
@@ -134,7 +134,21 @@ export async function itemOf(env: Env, th: string): Promise<Item | null> {
     r = await env.DB.prepare(ITEM_SQL[type]).bind(id).first<R>();
   }
   if (!r) return { owners: [], title: '投稿', url: '#/' };
-  return { owners: own(r), title: r.title ?? '投稿', url: r.album ? `#/albums/${r.album}` : type === 'mail_received' ? `#/mail/${id}` : '#/' };
+  return { owners: own(r), title: r.title ?? '投稿', url: itemUrl(type, id, r) };
+}
+
+// 知らせを押したときに開く画面(投稿の種類ごと)。合う画面がなければホーム
+function itemUrl(type: string, id: number, r: { album?: number; day?: string; who?: string }): string {
+  if (r.album) return `#/albums/${r.album}`;
+  if (type === 'baby_diary' && r.day && r.who) return `#/baby/day/${r.day}/${encodeURIComponent(r.who)}`;
+  if (type.startsWith('meeting_')) return '#/meetings';
+  const fixed: Record<string, string> = {
+    mail_received: `#/mail/${id}`, album_created: `#/albums/${id}`,
+    event_added: '#/calendar', rule_added: '#/rules', request_added: '#/requests', request_decided: '#/requests',
+    document_added: '#/documents', minutes_added: '#/meetings', goal_added: '#/dept/management',
+    visit_logged: '#/dept/health', gift_logged: '#/dept/relations', growth_logged: '#/baby/growth', baby_milestone: '#/baby/day',
+  };
+  return fixed[type] ?? '#/';
 }
 // 知らせる相手は、いる家族のうち: 親・もとを作った人・これまでコメントした人(本人は除く)
 async function recipients(env: Env, me: Member, th: string, extra: number[]): Promise<number[]> {
