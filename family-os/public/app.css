@@ -365,29 +365,28 @@ a.fos-account__item { color: var(--text); text-decoration: none; }
 .fos-typing i:nth-child(3) { animation-delay: .3s; }
 @keyframes fos-typing { 0%, 60%, 100% { opacity: .25; transform: none; } 30% { opacity: 1; transform: translateY(-2px); } }
 .fos-reply--typing .fos-reply__text { color: var(--text2); font-size: 13px; }
-/* AI が考えている・作っている間の印: 青・紫・桃・黄の虹色が流れ、まわりがふんわり光る(Gemini のような光り方) */
+/* AI が考えている・作っている間の印: 青・紫・桃・黄の虹色が流れ、まわりがほんのり光る(控えめに) */
 :root { --ai-rainbow: linear-gradient(90deg, #4796e3, #9177c7, #ca6673, #e8a33d, #4796e3); --ai-ring: conic-gradient(from var(--ai-a), #4796e3, #9177c7, #ca6673, #e8a33d, #4796e3); }
 @property --ai-a { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
 @keyframes fos-ai-turn { to { --ai-a: 360deg; } }
 @keyframes fos-ai-flow { to { background-position: -200% 0; } }
 @keyframes fos-ai-halo {
-  0%, 100% { box-shadow: 0 0 10px 1px rgba(71, 150, 227, .55), 0 0 26px 4px rgba(145, 119, 199, .35); }
-  33% { box-shadow: 0 0 12px 2px rgba(145, 119, 199, .6), 0 0 30px 6px rgba(202, 102, 115, .35); }
-  66% { box-shadow: 0 0 12px 2px rgba(202, 102, 115, .55), 0 0 30px 6px rgba(232, 163, 61, .35); }
+  0%, 100% { box-shadow: 0 0 8px rgba(71, 150, 227, .22); }
+  33% { box-shadow: 0 0 8px rgba(145, 119, 199, .22); }
+  66% { box-shadow: 0 0 8px rgba(202, 102, 115, .2); }
 }
-.fos-ai-text { background: var(--ai-rainbow); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; font-weight: 700; animation: fos-ai-flow 1.6s linear infinite; }
-/* 返信を考えている間: 文字を虹色の枠の札に入れて光らせ、点は虹色、家庭秘書の丸は回る輪と光で囲む */
-.fos-reply--typing .fos-reply__text { display: inline-flex; align-items: center; margin-top: 4px; padding: 6px 14px; border: 2px solid transparent; border-radius: 999px; font-size: 13.5px; background: linear-gradient(var(--layer), var(--layer)) padding-box, var(--ai-ring) border-box; animation: fos-ai-turn 2.4s linear infinite, fos-ai-halo 3s ease-in-out infinite; }
-.fos-reply--typing .fos-typing i { width: 6px; height: 6px; }
+.fos-ai-text { background: var(--ai-rainbow); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; font-weight: 600; animation: fos-ai-flow 2.4s linear infinite; }
+/* 返信を考えている間: 文字を細い虹色の枠の札に入れ、点は虹色、家庭秘書の丸は回る輪で囲む */
+.fos-reply--typing .fos-reply__text { display: inline-flex; align-items: center; margin-top: 4px; padding: 4px 12px; border: 1.5px solid transparent; border-radius: 999px; font-size: 13px; background: linear-gradient(var(--layer), var(--layer)) padding-box, var(--ai-ring) border-box; animation: fos-ai-turn 3s linear infinite, fos-ai-halo 3s ease-in-out infinite; }
 .fos-reply--typing .fos-typing i:nth-child(1) { background: #4796e3; }
 .fos-reply--typing .fos-typing i:nth-child(2) { background: #9177c7; }
 .fos-reply--typing .fos-typing i:nth-child(3) { background: #ca6673; }
-.fos-reply--typing .fos-pav--ai { position: relative; animation: fos-ai-halo 3s ease-in-out infinite; }
-.fos-reply--typing .fos-pav--ai::before, .fos-ai-spark { content: ''; border-radius: 50%; background: conic-gradient(from 0deg, #4796e3, #9177c7, #ca6673, #e8a33d, #4796e3); animation: fos-spin 1.2s linear infinite; }
-.fos-reply--typing .fos-pav--ai::before { position: absolute; inset: -5px; -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3.5px), #000 calc(100% - 3px)); mask: radial-gradient(farthest-side, transparent calc(100% - 3.5px), #000 calc(100% - 3px)); }
-/* 議事録を作っている間: 虹色の輪を太くして光らせる */
-.fos-ai-spark { display: inline-block; flex: none; width: 18px; height: 18px; -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3.5px)); mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3.5px)); filter: drop-shadow(0 0 4px rgba(145, 119, 199, .8)); }
-@media (prefers-reduced-motion: reduce) { .fos-ai-text, .fos-reply--typing .fos-reply__text, .fos-reply--typing .fos-pav--ai, .fos-reply--typing .fos-pav--ai::before, .fos-ai-spark { animation: none; } }
+.fos-reply--typing .fos-pav--ai { position: relative; }
+.fos-reply--typing .fos-pav--ai::before, .fos-ai-spark { content: ''; border-radius: 50%; background: conic-gradient(from 0deg, #4796e3, #9177c7, #ca6673, #e8a33d, #4796e3); animation: fos-spin 1.6s linear infinite; }
+.fos-reply--typing .fos-pav--ai::before { position: absolute; inset: -4px; -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px)); mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px)); }
+/* 議事録を作っている間: くるくるを虹色の輪にする */
+.fos-ai-spark { display: inline-block; flex: none; width: 16px; height: 16px; -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px)); mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px)); }
+@media (prefers-reduced-motion: reduce) { .fos-ai-text, .fos-reply--typing .fos-reply__text, .fos-reply--typing .fos-pav--ai::before, .fos-ai-spark { animation: none; } }
 .fos-pav.has-img { overflow: hidden; background: var(--layer3); }
 .fos-pav img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .fos-pav--lg { width: 40px; height: 40px; margin: 0; font-size: 16px; }
