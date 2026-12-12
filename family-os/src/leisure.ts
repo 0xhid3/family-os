@@ -109,11 +109,22 @@ export async function syncCalendars(env: Env, onlyId?: number) {
       const text = new TextDecoder().decode(body);
       if (!text.includes('BEGIN:VCALENDAR')) throw new Error('iCal の形ではありません');
       const evs = parseIcs(text.slice(0, 8_000_000), fromUtc, toUtc).slice(0, 3000);
-      const stmts = [env.DB.prepare(`DELETE FROM ext_events WHERE calendar_id = ?`).bind(c.id)];
-      for (const e of evs) stmts.push(env.DB.prepare(`INSERT INTO ext_events (calendar_id, start_at, end_at, all_day, title) VALUES (?, ?, ?, ?, ?)`)
-        .bind(c.id, e.start, e.end, e.allDay ? 1 : 0, c.title_scope === 'none' ? null : e.title || null));
-      stmts.push(env.DB.prepare(`UPDATE calendars SET last_synced_at = ${sqlNow()}, last_error = NULL, event_count = ? WHERE id = ?`).bind(evs.length, c.id));
-      for (let i = 0; i < stmts.length; i += 100) await env.DB.batch(stmts.slice(i, i + 100));
+      // 取り込む行(予定名を出さない設定なら名前は空)。前回と同じ中身なら、消して入れ直さない(3時間ごとの書き込みを減らす)
+      const rows = evs.map((e) => [e.start, e.end, e.allDay ? 1 : 0, c.title_scope === 'none' ? null : e.title || null]);
+      const json = JSON.stringify(rows);
+      const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(json)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+      if (hash === c.events_hash) {
+        await env.DB.prepare(`UPDATE calendars SET last_synced_at = ${sqlNow()}, last_error = NULL WHERE id = ?`).bind(c.id).run();
+        results.push({ id: c.id, name: c.name, events: evs.length, unchanged: true });
+        continue;
+      }
+      // 変わったときは、消す・入れる・記録するを1回のまとまりで行う(途中で失敗しても、予定が欠けたままにならない)
+      await env.DB.batch([
+        env.DB.prepare(`DELETE FROM ext_events WHERE calendar_id = ?`).bind(c.id),
+        env.DB.prepare(`INSERT INTO ext_events (calendar_id, start_at, end_at, all_day, title)
+          SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]') FROM json_each(?)`).bind(c.id, json),
+        env.DB.prepare(`UPDATE calendars SET last_synced_at = ${sqlNow()}, last_error = NULL, event_count = ?, events_hash = ? WHERE id = ?`).bind(evs.length, hash, c.id),
+      ]);
       results.push({ id: c.id, name: c.name, events: evs.length });
     } catch (e) {
       await env.DB.prepare(`UPDATE calendars SET last_error = ? WHERE id = ?`).bind(String((e as Error).message).slice(0, 300), c.id).run();
