@@ -10,7 +10,7 @@ import { atOf, nowAt } from './time';
 //   LINE から: attachLineMedia(家庭秘書が add_document・update_document の line_message_ids・line_media_ids で付ける)
 //   AI から: 道具の get_upload_url でもらった URL に PUT /doc-upload/<券>/<名前>(家庭秘書が作った PDF など。curl -T で上げる)
 //            小さいものは add_document・update_document の file_base64 でも付けられる(attachBase64)
-// 書類の URL(画面の #/documents/<id>)とファイルの URL は、道具の返事の url に入れる。どちらも開くにはログインが要る
+// 書類の URL(画面の #/documents/<id>。中身を見られる書類のページ)とファイルの URL は、道具の返事の url に入れる。どちらも開くにはログインが要る
 // 本体は R2(PHOTOS のバケットの docs/ の下)。デモでは demoEnv がデモ用の場所に向ける
 
 const MAX_SIZE = 30 * 1024 * 1024;
@@ -141,6 +141,9 @@ async function serve(req: Request, env: Env, me: Member, id: number) {
   headers.set('content-length', String(obj.size));
   headers.set('cache-control', 'private, no-store'); // 身分証などもあるので端末に残さない
   headers.set('x-content-type-options', 'nosniff');
+  // 書類のページ(#/documents/<id>)の枠の中で見せられるように、同じ画面からの枠だけ許す(DAM OS の書類と同じ決まり)
+  headers.set('x-frame-options', 'SAMEORIGIN');
+  headers.set('content-security-policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'");
   // PDF・画像はブラウザで開く。それ以外と ?download=1 は保存
   const inline = INLINE.test(f.content_type) && !new URL(req.url).searchParams.get('download');
   headers.set('content-disposition', `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name)}`);

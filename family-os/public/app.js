@@ -582,7 +582,7 @@ async function route() {
     else if (head === 'tasks' && /^\d+$/.test(arg ?? '')) { await viewTasks(main); if (seq === routeSeq) openTaskPanel(Number(arg), () => { if (location.hash === `#/tasks/${arg}`) history.replaceState(null, '', '#/tasks'); }); }
     else if (head === 'albums' && /^\d+$/.test(arg ?? '')) await viewAlbum(main, Number(arg), Number(path.split('/')[2]) || null);
     else if (head === 'albums') await viewAlbums(main);
-    else if (head === 'documents' && /^\d+$/.test(arg ?? '')) await viewDocuments(main, Number(arg));
+    else if (head === 'documents' && /^\d+$/.test(arg ?? '')) await viewDocument(main, Number(arg), Number(path.split('/')[2]) || null);
     else if (head === 'mail' && arg === 'poppins') { await viewMail(main); if (seq === routeSeq) $('#mail-poppins')?.click(); }
     else if (head === 'mail' && /^\d+$/.test(arg ?? '')) await viewMail(main, Number(arg));
     else await (routes[head] ?? viewHome)(main);
@@ -5194,9 +5194,27 @@ async function viewMeetings(main) {
   await load();
 }
 
-// 書類のページ。書類ごとに PDF・写真などのファイルを付けて、ここから開ける(本体は R2。src/doc-files.ts)
-const fileSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`);
-const fileIcon = (t) => (t === 'application/pdf' ? 'M7 3h7l5 5v13H7zM14 3v5h5M9.5 13h5M9.5 16.5h5' : t.startsWith('image/') ? 'M4 5h16v14H4zM4 15l4-4 4 4 3-3 5 5M15.5 9.5h.01' : 'M7 3h7l5 5v13H7zM14 3v5h5');
+// 書類のページ(DAM OS の書類の画面と同じ作り)。左に部門の木、右に書類の表。行を押すと、その書類のページ(#/documents/<id>)で中身を見る。
+// 1つの書類に PDF・写真などのファイルをいくつか付けられる(本体は R2。src/doc-files.ts)。書類ごとの URL は家庭秘書が LINE に返す
+const fileSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+const extOf = (name) => (/\.([A-Za-z0-9]{1,8})$/.exec(name ?? '')?.[1] ?? '').toLowerCase();
+// 拡張子の札(文字と色)。ファイルの無い書類は「控え」
+const EXT_ICON = {
+  pdf: ['PDF', '#d93025'], doc: ['W', '#2b579a'], docx: ['W', '#2b579a'], xls: ['X', '#217346'], xlsx: ['X', '#217346'],
+  ppt: ['P', '#d24726'], pptx: ['P', '#d24726'], txt: ['TXT', '#5b6b82'],
+  png: ['IMG', '#8e5cc4'], jpg: ['IMG', '#8e5cc4'], jpeg: ['IMG', '#8e5cc4'], gif: ['IMG', '#8e5cc4'], webp: ['IMG', '#8e5cc4'], heic: ['IMG', '#8e5cc4'], heif: ['IMG', '#8e5cc4'],
+};
+const extIcon = (name) => { const e = extOf(name); const [l, c] = EXT_ICON[e] ?? [(e || 'FILE').toUpperCase().slice(0, 4), '#5b6b82']; return `<span class="fos-ext" style="--c:${c}" aria-hidden="true">${l}</span>`; };
+const docIcon = (d) => (d.files.length ? extIcon(d.files[0].name) : '<span class="fos-ext fos-ext--none" aria-hidden="true">控え</span>');
+const FOLDER_ICON = '<svg class="fos-drive__folder" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2.2h8.4A1.5 1.5 0 0 1 21 8.7v8.8A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>';
+// 有効期限(30日以内・過ぎたものは目立たせる)
+const expCell = (d) => (d ? `<span class="${d <= addDays(today(), 30) ? 'is-late' : 'fos-muted'}">${d < today() ? '期限切れ ' : ''}${d.replace(/-/g, '/')}</span>` : '<span class="fos-muted">—</span>');
+const docLink = (id) => `${location.origin}/#/documents/${id}`;
+async function copyDocLink(id) {
+  const url = docLink(id);
+  try { await navigator.clipboard.writeText(url); toast('リンクをコピーしました'); }
+  catch { await askConfirm(`コピーできなかったので、ここから写してください: ${url}`, '閉じる'); }
+}
 async function uploadDocFiles(docId, files) {
   for (const f of files) {
     const res = await fetch(`/api/documents/${docId}/files`, { method: 'POST', headers: { 'content-type': f.type || 'application/octet-stream', 'x-file-name': encodeURIComponent(f.name) }, body: f });
@@ -5204,63 +5222,232 @@ async function uploadDocFiles(docId, files) {
     if (!res.ok) throw new Error(`${f.name}: ${data.error || `エラー(${res.status})`}`);
   }
 }
+const DOC_ACCEPT = 'application/pdf,image/*,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt';
+// 絞り込みは、書類のページを出たり入ったりしても覚えておく
+const docState = { dept: '', q: '', owner: '', only: '', byExp: false };
 
-// 書類ごとの URL は #/documents/<id>(その書類のところまで送って、枠で示す)。家庭秘書は LINE にこの URL を返す
-async function viewDocuments(main, focusId = null) {
-  const docs = await api('list_documents', {});
-  const t = today();
-  main.innerHTML = `${pageHead('書類', '保険証券・契約・身分証・学校のプリントなど。PDF や写真を付けておけば、ここから開けます', '共通の機能')}
-    <div class="fos-docbar"><button class="fos-btn fos-btn--primary" data-doc-new>${svg('M12 5v14M5 12h14')}書類を足す</button></div>
-    ${docs.length ? `<ul class="fos-docs">${docs.map((x) => `
-      <li class="fos-card fos-doc" data-doc="${x.id}">
-        <div class="fos-doc__head">
-          <div><h3 class="fos-doc__title">${esc(x.title)}</h3>
-            <div class="fos-plainlist__meta">${deptChip(x.department)}${x.owner ? `<span class="fos-muted">${esc(x.owner)}</span>` : ''}${x.expires_on ? `<span class="${x.expires_on <= addDays(t, 30) ? 'is-late' : 'fos-muted'}">期限 ${x.expires_on.replace(/-/g, '/')}</span>` : ''}</div></div>
-          <div class="fos-doc__acts"><button class="fos-iconbtn" data-doc-link="${x.id}" aria-label="この書類のリンクをコピー" title="リンクをコピー">${svg('M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7')}</button><button class="fos-iconbtn" data-doc-del="${x.id}" aria-label="この書類を消す">${svg('M5 7h14M9 7V5h6v2M7 7l1 13h8l1-13')}</button></div>
+async function viewDocuments(main) {
+  main.innerHTML = `${pageHead('書類', '保険証券・契約・身分証・学校のプリントなど。部門ごとに分けて、PDF や写真を付けておけます。ファイルは、ここにドラッグしても置けます', '共通の機能')}
+    <section class="fos-card fos-drive" id="drive">
+      <div class="fos-drive__bar">
+        <div class="fos-drive__where">
+          <button class="fos-iconbtn fos-drive__treebtn" type="button" id="dr-treebtn" aria-controls="dr-tree" aria-expanded="true" aria-label="部門の一覧を開閉する" title="部門の一覧を開閉する">${svg('M3.5 5h17v14h-17zM9 5v14')}</button>
+          <nav class="fos-drive__crumbs" id="dr-crumbs" aria-label="いまの場所"></nav>
         </div>
-        ${x.location || x.notes ? `<p class="fos-doc__note">${x.location ? `<span>保管: ${esc(x.location)}</span>` : ''}${x.notes ? `<span>${esc(x.notes)}</span>` : ''}</p>` : ''}
-        ${x.files.length ? `<ul class="fos-docfiles">${x.files.map((f) => `<li><a href="/api/document-files/${f.id}" target="_blank" rel="noopener">${svg(fileIcon(f.content_type))}<span class="fos-docfiles__name">${esc(f.name)}</span><span class="fos-muted">${fileSize(f.size)}</span></a><button class="fos-iconbtn fos-iconbtn--sm" data-file-del="${f.id}" data-name="${esc(f.name)}" aria-label="ファイルを外す">${svg('M6 6l12 12M18 6 6 18')}</button></li>`).join('')}</ul>` : ''}
-        <label class="fos-btn fos-btn--ghost fos-btn--sm fos-doc__attach">${svg('M8 12.5l6-6a3 3 0 1 1 4.2 4.2l-7.4 7.4a5 5 0 0 1-7-7L11 4')}ファイルを付ける<input type="file" multiple accept="application/pdf,image/*,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt" data-doc-up="${x.id}" hidden></label>
-      </li>`).join('')}</ul>` : `<section class="fos-card">${emptyState('書類はまだありません。「書類を足す」から登録できます')}</section>`}`;
-  if (focusId) {
-    const card = main.querySelector(`[data-doc="${focusId}"]`);
-    if (!card) toast('その書類は見つかりませんでした', true);
-    else { card.classList.add('is-current'); setTimeout(() => card.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50); }
-  }
-
-  main.onchange = async (e) => {
-    const inp = e.target.closest('[data-doc-up]'); if (!inp || !inp.files.length) return;
-    toast('ファイルを上げています…');
-    try { await uploadDocFiles(+inp.dataset.docUp, [...inp.files]); toast('ファイルを付けました'); await viewDocuments(main); } catch (err) { toast(err.message, true); }
+        <div class="fos-drive__tools">
+          <input class="fos-search" id="dr-q" type="search" placeholder="名前・メモで探す" aria-label="名前・メモで探す">
+          <select id="dr-owner" class="fos-select--sm" aria-label="誰の書類かで絞る"></select>
+          <select id="dr-only" class="fos-select--sm" aria-label="有効期限・ファイルの有無で絞る"></select>
+          <details class="fos-drive__up"><summary class="fos-btn fos-btn--primary fos-btn--sm">${svg('M12 16V5M7 10l5-5 5 5M5 19h14')}上げる</summary>
+            <div class="fos-drive__menu">
+              <label>ファイルを選ぶ<small>1つのファイルを1つの書類にします</small><input type="file" multiple hidden id="dr-files" accept="${DOC_ACCEPT}"></label>
+              <button type="button" id="dr-newdoc">書類を足す<small>名前・期限・保管場所を入れて、ファイルは付けても付けなくても</small></button>
+            </div></details>
+        </div>
+      </div>
+      <p class="fos-drive__status" id="dr-status" hidden></p>
+      <div class="fos-drive__body">
+        <nav class="fos-drive__tree" id="dr-tree" aria-label="部門"></nav>
+        <div class="fos-drive__list" id="dr-list">${skel('rows', 5)}</div>
+      </div>
+    </section>`;
+  const $d = (s) => main.querySelector(s);
+  const setTree = (open) => { $d('#drive').classList.toggle('is-notree', !open); $d('#dr-treebtn').setAttribute('aria-expanded', String(open)); $d('#dr-tree').hidden = !open; };
+  try { setTree(localStorage.getItem('fos-drive-tree') !== 'closed'); } catch { setTree(true); }
+  $d('#dr-treebtn').onclick = () => {
+    const open = $d('#drive').classList.contains('is-notree');
+    setTree(open);
+    try { localStorage.setItem('fos-drive-tree', open ? 'open' : 'closed'); } catch { /* 覚えられなくてもよい */ }
+  };
+  $d('#dr-q').value = docState.q;
+  let docs = [], busy = false;
+  const t = today();
+  const depts = (state.ctx?.departments ?? []).map((d) => d.name);
+  const paint = () => {
+    const s = docState;
+    $d('#dr-crumbs').innerHTML = `<a href="#/documents" data-dept="">すべての書類</a>${s.dept ? `<span aria-hidden="true">›</span><strong>${esc(s.dept)}</strong>` : ''}`;
+    const owners = [...new Set(docs.map((d) => d.owner).filter(Boolean))];
+    $d('#dr-owner').innerHTML = `<option value="">誰の: すべて</option>${owners.map((o) => `<option ${o === s.owner ? 'selected' : ''}>${esc(o)}</option>`).join('')}`;
+    const soon = docs.filter((d) => d.expires_on && d.expires_on <= addDays(t, 30)).length;
+    $d('#dr-only').innerHTML = [['', '期限: すべて'], ['30', `30日以内に切れる${soon ? `(${soon})` : ''}`], ['90', '90日以内に切れる'], ['exp', '期限のあるもの'], ['nofile', 'ファイルの無い控え']]
+      .map(([v, l]) => `<option value="${v}" ${v === s.only ? 'selected' : ''}>${l}</option>`).join('');
+    // 木: 部門をフォルダとして並べる(書類のある部門と、いま選んでいる部門)
+    const count = (dep) => docs.filter((d) => d.department === dep).length;
+    const node = (name, label, n) => `<div class="fos-drive__node ${name === s.dept ? 'is-active' : ''}" data-drop-dept="${esc(name)}"><a href="#/documents" data-dept="${esc(name)}">${FOLDER_ICON}<span>${esc(label)}</span><small>${n}</small></a></div>`;
+    $d('#dr-tree').innerHTML = node('', 'すべての書類', docs.length) + `<ul>${depts.filter((n) => count(n) || n === s.dept).map((n) => `<li>${node(n, n, count(n))}</li>`).join('')}</ul>`;
+    // 表
+    const q = s.q.normalize('NFKC').toLowerCase();
+    let rows = docs.filter((d) => (!s.dept || d.department === s.dept) && (!s.owner || d.owner === s.owner)
+      && (!q || [d.title, d.notes, d.location, ...d.files.map((f) => f.name)].some((x) => (x ?? '').normalize('NFKC').toLowerCase().includes(q)))
+      && (s.only === '30' ? d.expires_on && d.expires_on <= addDays(t, 30) : s.only === '90' ? d.expires_on && d.expires_on <= addDays(t, 90) : s.only === 'exp' ? !!d.expires_on : s.only === 'nofile' ? !d.files.length : true));
+    const exp = s.byExp || ['30', '90', 'exp'].includes(s.only);
+    rows = exp ? rows.sort((a, b) => (a.expires_on ?? '9').localeCompare(b.expires_on ?? '9') || a.title.localeCompare(b.title, 'ja')) : rows.sort((a, b) => b.id - a.id);
+    const deep = !!(s.q || s.owner || s.only);
+    const more = `<button type="button" class="fos-iconbtn" aria-label="ほかの操作">${svg('M6 12h.01M12 12h.01M18 12h.01')}</button>`;
+    $d('#dr-list').innerHTML = rows.length ? `<div class="fos-table fos-table--drive" role="table">
+        <div class="fos-table__head" role="row"><span role="columnheader">名前</span><span role="columnheader">部門</span><span role="columnheader"><button type="button" class="fos-drive__sort ${exp ? 'is-on' : ''}" id="dr-byexp" aria-pressed="${exp}" title="有効期限の近い順に並べる">有効期限${exp ? ' ↑' : ''}</button></span><span role="columnheader">ファイル</span><span role="columnheader"></span></div>
+        ${rows.map((d) => `<div class="fos-table__row" role="row" data-doc="${d.id}" data-drop-doc="${d.id}">
+          <span role="cell" class="fos-drive__name">${docIcon(d)}<span><b>${esc(d.title)}</b>${[d.owner, d.location ? `保管: ${d.location}` : ''].filter(Boolean).length ? `<small class="fos-muted">${esc([d.owner, d.location ? `保管: ${d.location}` : ''].filter(Boolean).join(' · '))}</small>` : ''}<small class="fos-drive__mexp">${d.expires_on ? expCell(d.expires_on) : ''}</small></span></span>
+          <span role="cell">${deptChip(d.department)}</span><span role="cell">${expCell(d.expires_on)}</span>
+          <span role="cell" class="fos-muted">${d.files.length ? `${d.files.length > 1 ? `${d.files.length}件 · ` : ''}${fileSize(d.files.reduce((n, f) => n + f.size, 0))}` : 'ファイルなし'}</span>
+          <span role="cell" data-more="${d.id}">${more}</span></div>`).join('')}
+      </div>` : emptyState(deep ? '条件に合う書類はありません' : docs.length ? 'この部門には書類がありません。ファイルをここにドラッグするか、「上げる」から足してください' : '書類はまだありません。ファイルをここにドラッグするか、「上げる」から足してください');
+  };
+  const load = async () => { docs = await api('list_documents', {}); paint(); };
+  const status = (text) => { const el = $d('#dr-status'); if (!el) return; el.hidden = !text; el.textContent = text ?? ''; };
+  // ファイルを書類にする(1つのファイル = 1つの書類。名前はファイル名から拡張子を除いたもの)。into があれば、その書類に付け足す
+  const upload = async (files, into = null) => {
+    if (!files.length) return;
+    if (busy) { toast('いま上げているものが終わってから、もう一度お願いします', true); return; }
+    busy = true;
+    const errs = [];
+    try {
+      for (const [i, f] of files.entries()) {
+        status(`${i + 1} / ${files.length} 件を上げています…`);
+        try {
+          const id = into ?? (await api('add_document', { title: f.name.replace(/\.[^.]+$/, '') || f.name, department: docState.dept || '暮らし' })).id;
+          try { await uploadDocFiles(id, [f]); }
+          catch (err) { if (!into) await api('update_document', { id, delete: true }).catch(() => {}); throw err; }   // 付けられなかったら、作った書類も消す
+        } catch (err) { errs.push(err.message); }
+      }
+      if (errs.length) { toast(`${files.length - errs.length} 件を置きました。${errs.length} 件は置けませんでした`, true); await askConfirm(errs.join(' / '), '閉じる'); }
+      else toast(into ? 'ファイルを付けました' : `${files.length} 件を書類にしました`);
+    } finally { busy = false; status(''); await load().catch(() => {}); }
+  };
+  const docMenu = async (id) => {
+    const d = docs.find((x) => x.id === id); if (!d) return;
+    const v = await askChoice(`「${d.title}」`, [{ value: 'open', label: '開く', primary: true }, { value: 'link', label: 'リンクをコピー' }, { value: 'del', label: '消す', danger: true }]);
+    if (v === 'open') location.hash = `#/documents/${id}`;
+    else if (v === 'link') await copyDocLink(id);
+    else if (v === 'del') {
+      if (!await askConfirm(`「${d.title}」を消しますか？付いているファイル${d.files.length ? `(${d.files.length}件)` : ''}も消え、元に戻せません`)) return;
+      await api('update_document', { id, delete: true }); toast('消しました'); await load();
+    }
   };
   main.onclick = async (e) => {
-    const nw = e.target.closest('[data-doc-new]'), del = e.target.closest('[data-doc-del]'), fdel = e.target.closest('[data-file-del]'), link = e.target.closest('[data-doc-link]');
+    const dep = e.target.closest('[data-dept]');
+    if (dep) { e.preventDefault(); docState.dept = dep.dataset.dept; paint(); return; }
     try {
-      if (link) {
-        const url = `${location.origin}/#/documents/${link.dataset.docLink}`;
-        try { await navigator.clipboard.writeText(url); toast('リンクをコピーしました'); } catch { await askConfirm(`コピーできなかったので、ここから写してください: ${url}`, '閉じる'); }
-      } else if (nw) { if (await documentDialog()) await viewDocuments(main); }
-      else if (fdel) {
-        if (!await askConfirm(`「${fdel.dataset.name}」を外しますか？ファイルは消えます`)) return;
-        await apiJSON('DELETE', `/api/document-files/${fdel.dataset.fileDel}`); toast('外しました'); await viewDocuments(main);
-      } else if (del) {
-        const d = docs.find((x) => x.id === +del.dataset.docDel);
-        if (!await askConfirm(`「${d.title}」を消しますか？付いているファイル${d.files.length ? `(${d.files.length}件)` : ''}も消えます`)) return;
-        await api('update_document', { id: d.id, delete: true }); toast('消しました'); await viewDocuments(main);
-      }
+      if (e.target.closest('#dr-byexp')) { docState.byExp = !docState.byExp; paint(); return; }
+      if (e.target.closest('#dr-newdoc')) { $d('.fos-drive__up').open = false; if (await documentDialog(docState.dept)) await load(); return; }
+      const m = e.target.closest('[data-more]');
+      if (m) { await docMenu(+m.dataset.more); return; }
+      const row = e.target.closest('[data-doc]');
+      if (row) location.hash = `#/documents/${row.dataset.doc}`;
     } catch (err) { toast(err.message, true); }
   };
+  let qTimer = null;
+  $d('#dr-q').oninput = (e) => { clearTimeout(qTimer); qTimer = setTimeout(() => { docState.q = e.target.value.trim(); paint(); }, 200); };
+  $d('#dr-owner').onchange = (e) => { docState.owner = e.target.value; paint(); };
+  $d('#dr-only').onchange = (e) => { docState.only = e.target.value; paint(); };
+  $d('#dr-files').onchange = (e) => { const fs = [...e.target.files]; e.target.value = ''; $d('.fos-drive__up').open = false; upload(fs); };
+  // ドラッグ: 書類の行に落とすとその書類に付け足す。ほかに落とすと、ファイルごとに書類にする(部門の木に落とせば、その部門に)
+  const box = $d('#drive');
+  const clearOver = () => box.querySelectorAll('.is-over').forEach((x) => x.classList.remove('is-over'));
+  box.addEventListener('dragover', (e) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault(); clearOver();
+    (e.target.closest('[data-drop-doc], [data-drop-dept]') ?? $d('#dr-list')).classList.add('is-over');
+  });
+  box.addEventListener('dragleave', (e) => { if (!box.contains(e.relatedTarget)) clearOver(); });
+  box.addEventListener('drop', async (e) => {
+    if (!e.dataTransfer.files.length) return;
+    e.preventDefault(); clearOver();
+    const files = [...e.dataTransfer.files];
+    const doc = e.target.closest('[data-drop-doc]'), dep = e.target.closest('[data-drop-dept]');
+    if (dep) { docState.dept = dep.dataset.dropDept; paint(); }
+    await upload(files, doc ? +doc.dataset.dropDoc : null);
+  });
+  await load();
+}
+
+// 書類1つのページ(#/documents/<id>)。左にファイルの中身(PDF・写真はそのまま見られる)、右に書類の情報とファイルの一覧。
+// 家庭秘書が LINE に返すのはこのページの URL
+async function viewDocument(main, id, fileId = null) {
+  const d = (await api('list_documents', {})).find((x) => x.id === id);
+  if (!d) { main.innerHTML = `${pageHead('書類', '', '共通の機能')}<section class="fos-card">${emptyState('この書類は見つかりませんでした。消されたかもしれません')}<p class="fos-drive__back"><a class="fos-btn fos-btn--ghost fos-btn--sm" href="#/documents">書類の一覧へ</a></p></section>`; return; }
+  const cur = d.files.find((f) => f.id === fileId) ?? d.files[0] ?? null;
+  const url = cur ? `/api/document-files/${cur.id}` : '';
+  const ext = cur ? extOf(cur.name) : '';
+  const box = document.createElement('div');
+  box.className = `fos-preview fos-preview--page ${cur ? '' : 'is-nofile'}`;
+  box.innerHTML = `<div class="fos-preview__head"><a class="fos-iconbtn" href="#/documents" data-pv-back aria-label="書類の一覧へ戻る">${svg('M15 6l-6 6 6 6')}</a>${cur ? extIcon(cur.name) : docIcon(d)}
+      <div class="fos-preview__name"><strong>${esc(d.title)}</strong><small class="fos-muted">${esc([d.department, d.owner, cur ? `${cur.name} · ${fileSize(cur.size)}` : 'ファイルなし(控えだけ)'].filter(Boolean).join(' · '))}</small></div>
+      <button type="button" class="fos-btn fos-btn--ghost fos-btn--sm" data-pv-link>リンクをコピー</button>
+      ${cur ? `<a class="fos-btn fos-btn--ghost fos-btn--sm" href="${url}?download=1">ダウンロード</a>` : ''}</div>
+    <div class="fos-preview__main">
+      <div class="fos-preview__body">${cur ? `<div class="fos-skel-pad">${skel('lines', 6)}</div>` : `<div class="fos-preview__none"><p><b>この書類には、ファイルがありません</b></p><p class="fos-muted">${d.location ? `保管場所: ${esc(d.location)}` : '紙の原本だけのもの・これから届くものを、控えとして置いています'}</p>
+        <label class="fos-btn fos-btn--primary">${svg('M12 16V5M7 10l5-5 5 5M5 19h14')}ファイルを付ける<input type="file" multiple hidden data-pv-attach accept="${DOC_ACCEPT}"></label></div>`}</div>
+      <aside class="fos-preview__side">
+        ${d.files.length ? `<div class="fos-preview__files"><h3 class="fos-panel__h">ファイル(${d.files.length})</h3><ul>${d.files.map((f) => `<li class="${f.id === cur?.id ? 'is-active' : ''}"><a href="#/documents/${d.id}/${f.id}">${extIcon(f.name)}<span>${esc(f.name)}</span><small>${fileSize(f.size)}</small></a><button type="button" class="fos-iconbtn fos-iconbtn--sm" data-file-del="${f.id}" data-name="${esc(f.name)}" aria-label="「${esc(f.name)}」を外す">${svg('M6 6l12 12M18 6 6 18')}</button></li>`).join('')}</ul>
+          <label class="fos-btn fos-btn--ghost fos-btn--sm">${svg('M12 5v14M5 12h14')}ファイルを付け足す<input type="file" multiple hidden data-pv-attach accept="${DOC_ACCEPT}"></label></div>` : ''}
+        <form class="fos-preview__meta fos-form" data-pv-meta>
+          <h3 class="fos-panel__h fos-field--full">書類の情報</h3>
+          <label class="fos-field fos-field--full"><span>名前</span><input name="title" required maxlength="200" value="${esc(d.title)}"></label>
+          <label class="fos-field fos-field--full"><span>部門</span><select name="department">${deptOptions(d.department)}</select></label>
+          <label class="fos-field fos-field--full"><span>誰の</span><select name="owner">${memberOptions(d.owner ?? '').replace('担当なし', '決めない')}</select></label>
+          <label class="fos-field fos-field--full"><span>有効期限</span><input name="expires_on" type="date" value="${esc(d.expires_on ?? '')}"></label>
+          <label class="fos-field fos-field--full"><span>保管場所</span><input name="location" maxlength="200" value="${esc(d.location ?? '')}" placeholder="例: 書斎の引き出し"></label>
+          <label class="fos-field fos-field--full"><span>メモ</span><textarea name="notes" rows="3" maxlength="1000">${esc(d.notes ?? '')}</textarea></label>
+          <div class="fos-field--full fos-preview__save"><button class="fos-btn fos-btn--primary fos-btn--sm" disabled>保存</button><button type="button" class="fos-btn fos-btn--ghost fos-btn--sm fos-btn--danger" data-pv-del>この書類を消す</button></div>
+        </form>
+      </aside>
+    </div>`;
+  main.replaceChildren(box);
+  const reload = () => viewDocument(main, id, cur?.id ?? null);
+  box.querySelector('[data-pv-link]').onclick = () => copyDocLink(d.id);
+  // 情報を直す(変えた項目だけ送る)
+  const form = box.querySelector('[data-pv-meta]'), saveBtn = form.querySelector('button');
+  form.addEventListener('input', () => { saveBtn.disabled = false; });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const v = Object.fromEntries(new FormData(form));
+    const was = { title: d.title, department: d.department, owner: d.owner ?? '', expires_on: d.expires_on ?? '', location: d.location ?? '', notes: d.notes ?? '' };
+    const args = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, String(x).trim()]).filter(([k, x]) => x !== was[k]).map(([k, x]) => [k, x === '' && k !== 'title' ? null : x]));
+    saveBtn.disabled = true;
+    if (!Object.keys(args).length) { toast('変えたところはありません'); return; }
+    if ('owner' in args && args.owner == null) args.owner = '';
+    try { await api('update_document', { id: d.id, ...args }); toast('保存しました'); await reload(); }
+    catch (err) { saveBtn.disabled = false; toast(err.message, true); }
+  });
+  box.addEventListener('change', async (e) => {
+    const inp = e.target.closest('[data-pv-attach]'); if (!inp?.files.length) return;
+    const fs = [...inp.files]; inp.value = '';
+    toast('ファイルを上げています…');
+    try { await uploadDocFiles(d.id, fs); toast('ファイルを付けました'); await reload(); } catch (err) { toast(err.message, true); }
+  });
+  box.addEventListener('click', async (e) => {
+    const fdel = e.target.closest('[data-file-del]'), del = e.target.closest('[data-pv-del]');
+    try {
+      if (fdel) {
+        if (!await askConfirm(`「${fdel.dataset.name}」を外しますか？ファイルは消え、元に戻せません`)) return;
+        await apiJSON('DELETE', `/api/document-files/${fdel.dataset.fileDel}`); toast('外しました');
+        if (+fdel.dataset.fileDel === cur?.id) location.hash = `#/documents/${d.id}`; else await reload();
+      } else if (del) {
+        if (!await askConfirm(`「${d.title}」を消しますか？付いているファイル${d.files.length ? `(${d.files.length}件)` : ''}も消え、元に戻せません`)) return;
+        await api('update_document', { id: d.id, delete: true }); toast('消しました'); location.hash = '#/documents';
+      }
+    } catch (err) { toast(err.message, true); }
+  });
+  if (!cur) return;
+  const body = box.querySelector('.fos-preview__body');
+  (async () => {
+    if (ext === 'pdf') body.innerHTML = `<iframe class="fos-preview__frame" src="${url}" title="${esc(cur.name)}"></iframe>`;
+    else if (['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext)) body.innerHTML = `<img class="fos-preview__img" src="${url}" alt="${esc(cur.name)}">`;
+    else if (ext === 'txt') { const r = await fetch(url); if (!r.ok) throw new Error(`読めませんでした(${r.status})`); const pre = document.createElement('pre'); pre.className = 'fos-preview__pre'; pre.textContent = (await r.text()).slice(0, 400000); body.replaceChildren(pre); }
+    else body.innerHTML = `<div class="fos-preview__none"><p class="fos-muted">この種類のファイルは、ここでは表示できません。「ダウンロード」から開いてください</p></div>`;
+  })().catch((err) => { body.innerHTML = `<div class="fos-notice fos-notice--error">${esc(err.message)}</div>`; });
 }
 
 // 書類を足す画面。ファイルもいっしょに付けられる
-function documentDialog() {
+function documentDialog(dept = '') {
   return new Promise((resolve) => {
     const dlg = document.createElement('dialog');
     dlg.className = 'fos-modal fos-modal--wide';
     dlg.innerHTML = `<form method="dialog" class="fos-form fos-form--modal">
       <h2 class="fos-h3 fos-field--full">書類を足す</h2>
       <label class="fos-field fos-field--full"><span>書類の名前</span><input name="title" required maxlength="200" placeholder="例: 生命保険の保険証券 / 賃貸の契約書 / 陽菜のパスポート"></label>
-      <label class="fos-field"><span>部門</span><select name="department">${deptOptions('暮らし')}</select></label>
+      <label class="fos-field"><span>部門</span><select name="department">${deptOptions(dept || '暮らし')}</select></label>
       <label class="fos-field"><span>誰の</span><select name="owner">${memberOptions('')}</select></label>
       <label class="fos-field"><span>有効期限</span><input name="expires_on" type="date"></label>
       <label class="fos-field"><span>保管場所</span><input name="location" maxlength="200" placeholder="例: 書斎の引き出し"></label>
