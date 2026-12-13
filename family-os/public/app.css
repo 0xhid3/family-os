@@ -1418,6 +1418,8 @@ dialog.fos-modal--wide { width: min(760px, calc(100% - 24px)); max-height: calc(
 .fos-docs { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
 .fos-doc { padding: 16px 18px; }
 .fos-doc__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.fos-doc__acts { display: flex; gap: 4px; flex: none; }
+.fos-doc.is-current { box-shadow: 0 0 0 2px var(--focus); }
 .fos-doc__title { margin: 0 0 4px; font-size: 16px; font-weight: 700; }
 .fos-doc__note { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 0; color: var(--body); font-size: 13px; }
 .fos-docfiles { display: grid; gap: 6px; margin: 12px 0 0; padding: 0; list-style: none; }
