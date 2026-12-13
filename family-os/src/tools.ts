@@ -1,5 +1,5 @@
 import { eventTime, idsOf, LISTED, PARTICIPANT_IDS, setParticipants } from './event-people';
-import { deleteDocumentFiles } from './doc-files';
+import { deleteDocumentFiles, attachLineMedia, prepareLineMedia } from './doc-files';
 import type { Env, Member, ToolSpec } from './types';
 import { addDays, dayAfter, describeNow, nextDue, nextRoutineRun, nowAt, nowJST, todayJST } from './time';
 import { likeContains } from './like';
@@ -53,6 +53,18 @@ const MENU_SHAPE = `{ store?: { name, flyer(チラシの号・期間), url },
 
 // 提案に付けるアルバムの写真(下の photoIds)
 const PHOTO_IDS = { type: 'array', items: { type: 'integer' }, description: 'カードに出すアルバムの写真の id(get_memories などの写真。6枚まで。1枚目がカードの画像)' };
+const LINE_MSG_IDS = { type: 'array', items: { type: 'string' }, description: '書類に付ける、LINE のグループの写真・PDF の発言の id(webhook の message.id か、引用された発言の quotedMessageId。10個まで)' };
+const LINE_MEDIA_IDS = { type: 'array', items: { type: 'integer' }, description: '書類に付ける、LINE の写真・PDF の id(search_line_messages の id。10個まで)' };
+// line_message_ids・line_media_ids を、LINE の記録を引く形にそろえる(1つだけ文字や数で渡されても受ける)
+function lineMediaRefs(a: Record<string, any>): { message_id?: string; id?: number }[] {
+  const list = (v: unknown) => (v == null || v === '' ? [] : Array.isArray(v) ? v : [v]);
+  const refs = [
+    ...list(a.line_message_ids).map((v) => ({ message_id: String(v).trim() })).filter((r) => r.message_id),
+    ...list(a.line_media_ids).map((v) => ({ id: Number(v) })).filter((r) => Number.isInteger(r.id)),
+  ];
+  if (refs.length > 10) throw new ToolError('LINE の写真・ファイルは一度に10個まで付けられます');
+  return refs;
+}
 
 export const toolSpecs: ToolSpec[] = [
   {
@@ -186,7 +198,7 @@ export const toolSpecs: ToolSpec[] = [
   },
   {
     name: 'add_document',
-    description: '書類を登録する。',
+    description: '書類を登録する。LINE のグループに送られた写真・PDF を、line_message_ids(または line_media_ids)でそのまま書類のファイルとして付けられる。',
     parameters: S({
       title: str('書類の名前'),
       department: DEPT,
@@ -194,14 +206,17 @@ export const toolSpecs: ToolSpec[] = [
       expires_on: DATE('有効期限'),
       location: str('保管場所や URL'),
       notes: str('メモ'),
+      line_message_ids: LINE_MSG_IDS,
+      line_media_ids: LINE_MEDIA_IDS,
     }, ['title', 'department']),
   },
   {
     name: 'update_document',
-    description: '書類の情報を直す。delete を true にすると消す。',
+    description: '書類の情報を直す。LINE のグループに送られた写真・PDF を、line_message_ids(または line_media_ids)で書類のファイルとして付け足せる(同じものは2回付かない)。delete を true にすると消す。',
     parameters: S({
       id: int('書類の id'), title: str('名前'), department: DEPT, owner: str('誰の書類か'),
-      expires_on: DATE('有効期限'), location: str('保管場所'), notes: str('メモ'), delete: { type: 'boolean' },
+      expires_on: DATE('有効期限'), location: str('保管場所'), notes: str('メモ'),
+      line_message_ids: LINE_MSG_IDS, line_media_ids: LINE_MEDIA_IDS, delete: { type: 'boolean' },
     }, ['id']),
   },
   {
@@ -927,11 +942,14 @@ const handlers: Record<string, Handler> = {
   async add_document(ctx, a) {
     requireParent(ctx, '書類の登録');
     const owner = await resolveMember(ctx, a.owner);
+    // LINE の写真は、書類を作る前に確かめる(付けられないときに、書類だけが残らないように)
+    const refs = lineMediaRefs(a);
+    const media = refs.length ? await prepareLineMedia(ctx.env, refs) : null;
     const r = await ctx.env.DB.prepare(
       `INSERT INTO documents (title, department_id, owner_id, expires_on, location, notes, created_by) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
     ).bind(a.title, resolveDept(a.department), owner?.id ?? null, a.expires_on ?? null, a.location ?? null, a.notes ?? null, ctx.me.id)
       .first<{ id: number }>();
-    return { ok: true, id: r!.id };
+    return { ok: true, id: r!.id, ...(media ? await attachLineMedia(ctx.env, ctx.me, r!.id, media) : {}) };
   },
 
   async update_document(ctx, a) {
@@ -945,8 +963,10 @@ const handlers: Record<string, Handler> = {
     const f: Record<string, unknown> = pick(a, ['title', 'expires_on', 'location', 'notes']);
     if (a.department !== undefined) f.department_id = resolveDept(a.department);
     if (a.owner !== undefined) f.owner_id = (await resolveMember(ctx, a.owner))?.id ?? null;
-    await update(ctx.env, 'documents', a.id, f);
-    return { ok: true };
+    const refs = lineMediaRefs(a);
+    const media = refs.length ? await prepareLineMedia(ctx.env, refs) : null;
+    if (Object.keys(f).length || !media) await update(ctx.env, 'documents', a.id, f);
+    return { ok: true, ...(media ? await attachLineMedia(ctx.env, ctx.me, Number(a.id), media) : {}) };
   },
 
   async list_requests(ctx, a) {
