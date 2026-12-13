@@ -388,6 +388,24 @@ const MEDIA_TYPES = new Set(['image', 'video', 'audio', 'file']);
 const MAX_INLINE_IMAGE = 4 * 1024 * 1024;   // これより大きい写真は画像では返さず、url だけ
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+// LINE の写真・動画・ファイルの発言を、message_id(LINE の発言の id)か id(search_line_messages の id)で引く。
+// 本体をまだ取り出していなければ、ここで取り出す(書類に付けるときにも使う)
+export async function findLineMedia(env: Env, ref: { message_id?: unknown; id?: unknown }): Promise<any> {
+  const mid = ref.message_id ? String(ref.message_id).trim() : '';
+  const byId = Number.isInteger(Number(ref.id)) && ref.id != null && ref.id !== '';
+  if (!byId && !mid) throw new ToolError('message_id(LINE の発言の id)か id を入れてください');
+  const find = () => env.DB.prepare(
+    `SELECT l.id, l.line_message_id, l.sent_at, ${WHO} AS who, l.type, l.file_name, l.content_type, l.size, l.media_status, l.r2_key FROM line_messages l WHERE ${byId ? 'l.id = ?' : 'l.line_message_id = ?'}`,
+  ).bind(byId ? Number(ref.id) : mid).first<any>();
+  let row = await find();
+  // LINE から届いてすぐに呼ばれると、まだ残し終えていないことがある。少し待つ
+  for (let i = 0; !row && i < 6; i++) { await sleep(500); row = await find(); }
+  if (!row) throw new ToolError(`その発言は見つかりません(${byId ? `id ${ref.id}` : mid}。残しているのは家族の LINE グループの発言だけです)`);
+  if (!MEDIA_TYPES.has(row.type)) throw new ToolError(`写真・動画・ファイルの発言ではありません(${row.type})`);
+  if (row.media_status === 'pending') { await fetchMedia(env, row.id); row = await find(); }
+  return row;
+}
+
 export const lineArchiveHandlers: Record<string, Handler> = {
   async search_line_messages(ctx, a) {
     requireParent(ctx, 'LINE の会話を見ること');
@@ -413,18 +431,7 @@ export const lineArchiveHandlers: Record<string, Handler> = {
   async get_line_media(ctx, a) {
     requireParent(ctx, 'LINE の写真を見ること');
     const env = ctx.env;
-    const mid = a.message_id ? String(a.message_id).trim() : '';
-    const byId = Number.isInteger(Number(a.id)) && a.id != null && a.id !== '';
-    if (!byId && !mid) throw new ToolError('message_id(LINE の発言の id)か id を入れてください');
-    const find = () => env.DB.prepare(
-      `SELECT l.id, l.line_message_id, l.sent_at, ${WHO} AS who, l.type, l.file_name, l.content_type, l.size, l.media_status, l.r2_key FROM line_messages l WHERE ${byId ? 'l.id = ?' : 'l.line_message_id = ?'}`,
-    ).bind(byId ? Number(a.id) : mid).first<any>();
-    let row = await find();
-    // LINE から届いてすぐに呼ばれると、まだ残し終えていないことがある。少し待つ
-    for (let i = 0; !row && i < 6; i++) { await sleep(500); row = await find(); }
-    if (!row) throw new ToolError('その発言は見つかりません(残しているのは家族の LINE グループの発言だけです)');
-    if (!MEDIA_TYPES.has(row.type)) throw new ToolError(`写真・動画・ファイルの発言ではありません(${row.type})`);
-    if (row.media_status === 'pending') { await fetchMedia(env, row.id); row = await find(); }
+    const row = await findLineMedia(env, a);
     const { r2_key, media_status, ...info } = row;
     if (media_status !== 'ready') {
       return { ...info, status: media_status, note: media_status === 'pending'
