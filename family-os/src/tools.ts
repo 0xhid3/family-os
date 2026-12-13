@@ -1,5 +1,5 @@
 import { eventTime, idsOf, LISTED, PARTICIPANT_IDS, setParticipants } from './event-people';
-import { deleteDocumentFiles, attachLineMedia, prepareLineMedia } from './doc-files';
+import { deleteDocumentFiles, attachLineMedia, prepareLineMedia, type PreparedLineMedia, attachBase64, decodeBase64File, documentUrl, fileUrl, issueUploadUrl } from './doc-files';
 import type { Env, Member, ToolSpec } from './types';
 import { addDays, dayAfter, describeNow, nextDue, nextRoutineRun, nowAt, nowJST, todayJST } from './time';
 import { likeContains } from './like';
@@ -55,6 +55,8 @@ const MENU_SHAPE = `{ store?: { name, flyer(チラシの号・期間), url },
 const PHOTO_IDS = { type: 'array', items: { type: 'integer' }, description: 'カードに出すアルバムの写真の id(get_memories などの写真。6枚まで。1枚目がカードの画像)' };
 const LINE_MSG_IDS = { type: 'array', items: { type: 'string' }, description: '書類に付ける、LINE のグループの写真・PDF の発言の id(webhook の message.id か、引用された発言の quotedMessageId。10個まで)' };
 const LINE_MEDIA_IDS = { type: 'array', items: { type: 'integer' }, description: '書類に付ける、LINE の写真・PDF の id(search_line_messages の id。10個まで)' };
+const FILE_NAME = str('file_base64 で付けるファイルの名前(拡張子つき。例: 記入済み.pdf)');
+const FILE_B64 = str('書類に付けるファイルの中身(Base64。5MB まで。大きいものは get_upload_url を使う)');
 // line_message_ids・line_media_ids を、LINE の記録を引く形にそろえる(1つだけ文字や数で渡されても受ける)
 function lineMediaRefs(a: Record<string, any>): { message_id?: string; id?: number }[] {
   const list = (v: unknown) => (v == null || v === '' ? [] : Array.isArray(v) ? v : [v]);
@@ -64,6 +66,13 @@ function lineMediaRefs(a: Record<string, any>): { message_id?: string; id?: numb
   ];
   if (refs.length > 10) throw new ToolError('LINE の写真・ファイルは一度に10個まで付けられます');
   return refs;
+}
+// 書類にファイルを付ける(LINE の写真・PDF と、file_base64 のファイル)。付けたものは attached にまとめて返す
+async function attachFiles(ctx: Ctx, docId: number, media: PreparedLineMedia | null, file: ReturnType<typeof decodeBase64File> | null) {
+  if (!media && !file) return {};
+  const out: { attached: unknown[]; skipped?: unknown[] } = media ? await attachLineMedia(ctx.env, ctx.me, docId, media) : { attached: [] };
+  if (file) out.attached.push(await attachBase64(ctx.env, ctx.me, docId, file));
+  return out;
 }
 
 export const toolSpecs: ToolSpec[] = [
@@ -198,7 +207,7 @@ export const toolSpecs: ToolSpec[] = [
   },
   {
     name: 'add_document',
-    description: '書類を登録する。LINE のグループに送られた写真・PDF を、line_message_ids(または line_media_ids)でそのまま書類のファイルとして付けられる。',
+    description: '書類を登録する。LINE のグループに送られた写真・PDF を、line_message_ids(または line_media_ids)でそのまま書類のファイルとして付けられる。自分で作ったファイル(記入した PDF など)は、小さければ file_name と file_base64 で、大きければ get_upload_url でもらった URL に上げて付ける。返事の url が書類の URL(家族OSの画面。ログインして開く)なので、LINE にはファイルの代わりにこれを返す。',
     parameters: S({
       title: str('書類の名前'),
       department: DEPT,
@@ -208,16 +217,23 @@ export const toolSpecs: ToolSpec[] = [
       notes: str('メモ'),
       line_message_ids: LINE_MSG_IDS,
       line_media_ids: LINE_MEDIA_IDS,
+      file_name: FILE_NAME,
+      file_base64: FILE_B64,
     }, ['title', 'department']),
   },
   {
     name: 'update_document',
-    description: '書類の情報を直す。LINE のグループに送られた写真・PDF を、line_message_ids(または line_media_ids)で書類のファイルとして付け足せる(同じものは2回付かない)。delete を true にすると消す。',
+    description: '書類の情報を直す。LINE のグループに送られた写真・PDF を、line_message_ids(または line_media_ids)で書類のファイルとして付け足せる(同じものは2回付かない)。自分で作ったファイルは file_name と file_base64(小さいもの)か get_upload_url で付け足す。delete を true にすると消す。',
     parameters: S({
       id: int('書類の id'), title: str('名前'), department: DEPT, owner: str('誰の書類か'),
       expires_on: DATE('有効期限'), location: str('保管場所'), notes: str('メモ'),
-      line_message_ids: LINE_MSG_IDS, line_media_ids: LINE_MEDIA_IDS, delete: { type: 'boolean' },
+      line_message_ids: LINE_MSG_IDS, line_media_ids: LINE_MEDIA_IDS, file_name: FILE_NAME, file_base64: FILE_B64, delete: { type: 'boolean' },
     }, ['id']),
+  },
+  {
+    name: 'get_upload_url',
+    description: '書類にファイルの本体を上げるための URL をもらう(60分だけ使える)。自分で作ったファイル(記入した PDF など)を書類に付けるときに使う。返った url の後ろに「/名前.拡張子」(URL エンコードする)を付けて PUT する。例: curl -sS -T "記入済み.pdf" "<url>/%E8%A8%98%E5%85%A5%E6%B8%88%E3%81%BF.pdf"。1つ30MBまで。PDF・写真・Word・Excel・PowerPoint・テキストが付けられる。書類がまだなければ、先に add_document で作る。上げたあと、LINE には書類の URL(document_url)を返す',
+    parameters: S({ document_id: int('ファイルを付ける書類の id') }, ['document_id']),
   },
   {
     name: 'list_requests',
@@ -936,7 +952,10 @@ const handlers: Record<string, Handler> = {
           FROM (SELECT * FROM document_files WHERE document_id = x.id ORDER BY id) f) AS files
        FROM documents x JOIN departments d ON d.id = x.department_id
        ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY x.expires_on IS NULL, x.expires_on LIMIT 100`,
-    ).bind(...binds).all<any>()).results.map((r) => ({ ...r, files: JSON.parse(r.files ?? '[]') }));
+    ).bind(...binds).all<any>()).results.map((r) => ({
+      ...r, url: documentUrl(ctx.env, r.id),
+      files: JSON.parse(r.files ?? '[]').map((f: any) => ({ ...f, url: fileUrl(ctx.env, f.id) })),
+    }));
   },
 
   async add_document(ctx, a) {
@@ -945,11 +964,12 @@ const handlers: Record<string, Handler> = {
     // LINE の写真は、書類を作る前に確かめる(付けられないときに、書類だけが残らないように)
     const refs = lineMediaRefs(a);
     const media = refs.length ? await prepareLineMedia(ctx.env, refs) : null;
+    const file = a.file_base64 ? decodeBase64File(a.file_name, a.file_base64) : null;
     const r = await ctx.env.DB.prepare(
       `INSERT INTO documents (title, department_id, owner_id, expires_on, location, notes, created_by) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
     ).bind(a.title, resolveDept(a.department), owner?.id ?? null, a.expires_on ?? null, a.location ?? null, a.notes ?? null, ctx.me.id)
       .first<{ id: number }>();
-    return { ok: true, id: r!.id, ...(media ? await attachLineMedia(ctx.env, ctx.me, r!.id, media) : {}) };
+    return { ok: true, id: r!.id, url: documentUrl(ctx.env, r!.id), ...(await attachFiles(ctx, r!.id, media, file)) };
   },
 
   async update_document(ctx, a) {
@@ -965,8 +985,21 @@ const handlers: Record<string, Handler> = {
     if (a.owner !== undefined) f.owner_id = (await resolveMember(ctx, a.owner))?.id ?? null;
     const refs = lineMediaRefs(a);
     const media = refs.length ? await prepareLineMedia(ctx.env, refs) : null;
-    if (Object.keys(f).length || !media) await update(ctx.env, 'documents', a.id, f);
-    return { ok: true, ...(media ? await attachLineMedia(ctx.env, ctx.me, Number(a.id), media) : {}) };
+    const file = a.file_base64 ? decodeBase64File(a.file_name, a.file_base64) : null;
+    if (Object.keys(f).length || (!media && !file)) await update(ctx.env, 'documents', a.id, f);
+    return { ok: true, url: documentUrl(ctx.env, Number(a.id)), ...(await attachFiles(ctx, Number(a.id), media, file)) };
+  },
+
+  async get_upload_url(ctx, a) {
+    requireParent(ctx, '書類にファイルを付けること');
+    if (ctx.via === 'web') throw new ToolError('この道具は、AI の接続(MCP)から使います。画面からは、書類のページの「ファイルを付ける」で上げてください');
+    const doc = await getRow(ctx.env, 'documents', a.document_id);
+    const t = await issueUploadUrl(ctx.env, ctx.me, Number(doc.id));
+    return {
+      url: t.url, document: doc.title, document_url: documentUrl(ctx.env, Number(doc.id)), expires_at: t.expires_at,
+      how: `curl -sS -T "ファイル" "${t.url}/<名前.拡張子>"(名前は URL エンコードする)`,
+      note: 'この URL は秘密として扱い、LINE・記録・メモに書かないでください。家族に伝えるのは document_url(書類の URL)です',
+    };
   },
 
   async list_requests(ctx, a) {

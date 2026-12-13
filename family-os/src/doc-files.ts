@@ -1,12 +1,16 @@
 import type { Env, Member } from './types';
 import { findLineMedia } from './line-archive';
 import { ToolError } from './toolkit';
+import { atOf, nowAt } from './time';
 
 // 書類に付けるファイル(PDF・写真・Office の文書など)。画面から使う。書類と同じく親だけ。
 //   上げる: POST /api/documents/<id>/files(本文にファイルそのもの。名前は x-file-name に URL エンコードして入れる)
 //   見る:   GET  /api/document-files/<id>(PDF・画像はブラウザでそのまま開く。?download=1 で保存)
 //   消す:   DELETE /api/document-files/<id>
 //   LINE から: attachLineMedia(家庭秘書が add_document・update_document の line_message_ids・line_media_ids で付ける)
+//   AI から: 道具の get_upload_url でもらった URL に PUT /doc-upload/<券>/<名前>(家庭秘書が作った PDF など。curl -T で上げる)
+//            小さいものは add_document・update_document の file_base64 でも付けられる(attachBase64)
+// 書類の URL(画面の #/documents/<id>)とファイルの URL は、道具の返事の url に入れる。どちらも開くにはログインが要る
 // 本体は R2(PHOTOS のバケットの docs/ の下)。デモでは demoEnv がデモ用の場所に向ける
 
 const MAX_SIZE = 30 * 1024 * 1024;
@@ -31,20 +35,100 @@ async function upload(req: Request, env: Env, me: Member, docId: number) {
   const doc = await env.DB.prepare(`SELECT id FROM documents WHERE id = ?`).bind(docId).first();
   if (!doc) return err('書類が見つかりません', 404);
   const type = (req.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
-  if (!ALLOWED.test(type)) return err('PDF・写真・Word・Excel・PowerPoint・テキストのファイルを付けてください');
+  if (!ALLOWED.test(type)) return err(`${KINDS}のファイルを付けてください`);
   const len = Number(req.headers.get('content-length') ?? 0);
   if (!req.body || !len) return err('ファイルが空です');
   if (len > MAX_SIZE) return err('ファイルが大きすぎます(30MB まで)', 413);
   let name = 'file';
   try { name = decodeURIComponent(req.headers.get('x-file-name') ?? 'file'); } catch { /* そのまま */ }
-  name = name.replace(/[\\/\u0000-\u001f]/g, '_').slice(0, 200) || 'file';
+  return json({ ok: true, ...(await storeFile(env, me, docId, name, type, req.body, len)) });
+}
+
+// 本体を R2 に置いて、書類のファイルの行を足す(種類と大きさは呼ぶ側で確かめておく)
+async function storeFile(env: Env, me: Member, docId: number, rawName: string, type: string, body: ReadableStream | ArrayBuffer, len: number) {
+  const name = rawName.replace(/[\\/\u0000-\u001f]/g, '_').slice(0, 200) || 'file';
   const key = `docs/${docId}/${crypto.randomUUID()}`;
-  await env.PHOTOS.put(key, req.body, { httpMetadata: { contentType: type } });
+  await env.PHOTOS.put(key, body, { httpMetadata: { contentType: type } });
   const row = await env.DB.prepare(
     `INSERT INTO document_files (document_id, name, content_type, size, r2_key, uploaded_by) VALUES (?, ?, ?, ?, ?, ?) RETURNING id`,
   ).bind(docId, name, type, len, key, me.id).first<{ id: number }>();
-  return json({ ok: true, id: row!.id, name, size: len, content_type: type });
+  return { id: row!.id, name, size: len, content_type: type, url: fileUrl(env, row!.id) };
 }
+
+// ───────── URL ─────────
+const appUrl = (env: Env) => (env.APP_URL ?? '').replace(/\/$/, '');
+// 書類の画面(その書類のところまで送る)と、ファイルそのもの。どちらも開くにはログインが要る
+export const documentUrl = (env: Env, id: number) => (env.APP_URL ? `${appUrl(env)}/#/documents/${id}` : null);
+export const fileUrl = (env: Env, id: number) => (env.APP_URL ? `${appUrl(env)}/api/document-files/${id}` : null);
+
+// 名前の拡張子から種類を決める(curl -T などで、種類を付けずに送られたとき)
+const BY_EXT: Record<string, string> = {
+  pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', heic: 'image/heic', heif: 'image/heif', gif: 'image/gif', txt: 'text/plain',
+  doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+};
+function typeOf(name: string, header?: string | null): string | null {
+  const h = (header ?? '').split(';')[0].trim().toLowerCase();
+  if (ALLOWED.test(h)) return h;
+  const t = BY_EXT[name.match(/\.([a-z0-9]{1,5})$/i)?.[1]?.toLowerCase() ?? ''];
+  return t ?? null;
+}
+const KINDS = 'PDF・写真・Word・Excel・PowerPoint・テキスト';
+
+// ───────── AI から上げる(DAM OS のドライブの券と同じ作り) ─────────
+const TICKET_MINUTES = 60;
+const sha256 = async (s: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+export async function issueUploadUrl(env: Env, me: Member, docId: number) {
+  if (!env.APP_URL) throw new ToolError('家族OSの URL(APP_URL)が設定されていないので、上げる URL を作れません');
+  const token = [...crypto.getRandomValues(new Uint8Array(24))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const expires_at = atOf(Date.now() + TICKET_MINUTES * 60000);
+  await env.DB.batch([
+    env.DB.prepare(`DELETE FROM doc_upload_tickets WHERE expires_at < ?`).bind(nowAt()),
+    env.DB.prepare(`INSERT INTO doc_upload_tickets (token_hash, member_id, document_id, expires_at) VALUES (?, ?, ?, ?)`).bind(await sha256(token), me.id, docId, expires_at),
+  ]);
+  return { url: `${appUrl(env)}/doc-upload/${token}`, expires_at };
+}
+
+// PUT /doc-upload/<券>/<名前>。ログインの代わりに券で、券を出した人として書類にファイルを付ける
+export async function handleDocUpload(req: Request, env: Env, pathname: string): Promise<Response> {
+  const m = pathname.match(/^\/doc-upload\/([0-9a-f]{48})(?:\/([^/]*))?$/);
+  if (!m) return new Response('not found', { status: 404 });
+  if (req.method !== 'PUT' && req.method !== 'POST') return err('PUT で上げてください', 405);
+  const t = await env.DB.prepare(
+    `SELECT k.document_id, m.* FROM doc_upload_tickets k JOIN members m ON m.id = k.member_id WHERE k.token_hash = ? AND k.expires_at >= ?`,
+  ).bind(await sha256(m[1]), nowAt()).first<Member & { document_id: number }>();
+  if (!t || t.status !== 'active' || t.role !== 'parent') return err('この URL は使えません(期限が切れたか、まちがっています)。もう一度、道具で URL をもらってください', 403);
+  let name = '';
+  try { name = decodeURIComponent(m[2] ?? ''); } catch { return err('名前を URL エンコードしてください'); }
+  if (!name) return err('URL の後ろに「/名前.拡張子」を付けてください');
+  const type = typeOf(name, req.headers.get('content-type'));
+  if (!type) return err(`${KINDS}のファイルを上げてください(名前に .pdf などの拡張子を付ける)`);
+  const len = Number(req.headers.get('content-length') ?? 0);
+  if (!req.body || !len) return err('ファイルが空です');
+  if (len > MAX_SIZE) return err('ファイルが大きすぎます(30MB まで)', 413);
+  const { document_id, ...me } = t;
+  const f = await storeFile(env, me as Member, document_id, name, type, req.body, len);
+  return json({ ok: true, document_id, document_url: documentUrl(env, document_id), file: f });
+}
+
+// add_document・update_document の file_base64。小さいもの向け(大きいものは get_upload_url)
+const MAX_INLINE = 5 * 1024 * 1024;
+export function decodeBase64File(name: unknown, b64: unknown): { name: string; type: string; body: ArrayBuffer } {
+  const n = String(name ?? '').trim();
+  if (!n) throw new ToolError('file_base64 を渡すときは、file_name(拡張子つき)も渡してください');
+  const type = typeOf(n);
+  if (!type) throw new ToolError(`${KINDS}のファイルを付けてください(file_name に .pdf などの拡張子を付ける)`);
+  let body: ArrayBuffer;
+  try { body = Uint8Array.from(atob(String(b64).replace(/^data:[^,]*,/, '').replace(/\s+/g, '')), (c) => c.charCodeAt(0)).buffer as ArrayBuffer; }
+  catch { throw new ToolError('file_base64 が Base64 として読めません'); }
+  if (!body.byteLength) throw new ToolError('ファイルが空です');
+  if (body.byteLength > MAX_INLINE) throw new ToolError('file_base64 で付けられるのは 5MB までです。get_upload_url で URL をもらって上げてください');
+  return { name: n, type, body };
+}
+export const attachBase64 = (env: Env, me: Member, docId: number, f: { name: string; type: string; body: ArrayBuffer }) =>
+  storeFile(env, me, docId, f.name, f.type, f.body, f.body.byteLength);
 
 async function serve(req: Request, env: Env, me: Member, id: number) {
   if (me.role !== 'parent') return new Response('forbidden', { status: 403 });
@@ -105,7 +189,7 @@ export async function prepareLineMedia(env: Env, refs: { message_id?: string; id
 }
 
 export async function attachLineMedia(env: Env, me: Member, docId: number, p: PreparedLineMedia) {
-  const attached: { id: number; name: string; content_type: string; size: number }[] = [];
+  const attached: { id: number; name: string; content_type: string; size: number; url: string | null }[] = [];
   const skipped = [...p.skipped];
   for (const { label, row, type } of p.items) {
     const key = `docs/${docId}/line-${row.id}`;
@@ -121,7 +205,7 @@ export async function attachLineMedia(env: Env, me: Member, docId: number, p: Pr
     const r = await env.DB.prepare(
       `INSERT INTO document_files (document_id, name, content_type, size, r2_key, uploaded_by) VALUES (?, ?, ?, ?, ?, ?) RETURNING id`,
     ).bind(docId, name, type, obj.size, key, me.id).first<{ id: number }>();
-    attached.push({ id: r!.id, name, content_type: type, size: obj.size });
+    attached.push({ id: r!.id, name, content_type: type, size: obj.size, url: fileUrl(env, r!.id) });
   }
   return { attached, ...(skipped.length ? { skipped } : {}) };
 }

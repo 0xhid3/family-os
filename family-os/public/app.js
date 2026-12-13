@@ -570,7 +570,7 @@ async function route() {
     const kid = who && decodeURIComponent(who);
     if (kid && state.ctx?.family.some((f) => f.role === '子' && f.name === kid)) babyState.member = kid;
   }
-  markNav(path === '' ? 'home' : head === 'albums' ? 'albums' : head === 'routines' ? 'routines' : head === 'finance' ? `finance/${arg || 'pl'}` : head === 'baby' ? `baby/${babyState.tab}` : path);
+  markNav(path === '' ? 'home' : head === 'albums' ? 'albums' : head === 'routines' ? 'routines' : head === 'documents' ? 'documents' : head === 'finance' ? `finance/${arg || 'pl'}` : head === 'baby' ? `baby/${babyState.tab}` : path);
   const main = $('#main');
   const stopSkel = watchSkeletons(main);
   main.innerHTML = skel('page');
@@ -582,6 +582,7 @@ async function route() {
     else if (head === 'tasks' && /^\d+$/.test(arg ?? '')) { await viewTasks(main); if (seq === routeSeq) openTaskPanel(Number(arg), () => { if (location.hash === `#/tasks/${arg}`) history.replaceState(null, '', '#/tasks'); }); }
     else if (head === 'albums' && /^\d+$/.test(arg ?? '')) await viewAlbum(main, Number(arg), Number(path.split('/')[2]) || null);
     else if (head === 'albums') await viewAlbums(main);
+    else if (head === 'documents' && /^\d+$/.test(arg ?? '')) await viewDocuments(main, Number(arg));
     else if (head === 'mail' && arg === 'poppins') { await viewMail(main); if (seq === routeSeq) $('#mail-poppins')?.click(); }
     else if (head === 'mail' && /^\d+$/.test(arg ?? '')) await viewMail(main, Number(arg));
     else await (routes[head] ?? viewHome)(main);
@@ -5204,7 +5205,8 @@ async function uploadDocFiles(docId, files) {
   }
 }
 
-async function viewDocuments(main) {
+// 書類ごとの URL は #/documents/<id>(その書類のところまで送って、枠で示す)。家庭秘書は LINE にこの URL を返す
+async function viewDocuments(main, focusId = null) {
   const docs = await api('list_documents', {});
   const t = today();
   main.innerHTML = `${pageHead('書類', '保険証券・契約・身分証・学校のプリントなど。PDF や写真を付けておけば、ここから開けます', '共通の機能')}
@@ -5214,12 +5216,17 @@ async function viewDocuments(main) {
         <div class="fos-doc__head">
           <div><h3 class="fos-doc__title">${esc(x.title)}</h3>
             <div class="fos-plainlist__meta">${deptChip(x.department)}${x.owner ? `<span class="fos-muted">${esc(x.owner)}</span>` : ''}${x.expires_on ? `<span class="${x.expires_on <= addDays(t, 30) ? 'is-late' : 'fos-muted'}">期限 ${x.expires_on.replace(/-/g, '/')}</span>` : ''}</div></div>
-          <button class="fos-iconbtn" data-doc-del="${x.id}" aria-label="この書類を消す">${svg('M5 7h14M9 7V5h6v2M7 7l1 13h8l1-13')}</button>
+          <div class="fos-doc__acts"><button class="fos-iconbtn" data-doc-link="${x.id}" aria-label="この書類のリンクをコピー" title="リンクをコピー">${svg('M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7')}</button><button class="fos-iconbtn" data-doc-del="${x.id}" aria-label="この書類を消す">${svg('M5 7h14M9 7V5h6v2M7 7l1 13h8l1-13')}</button></div>
         </div>
         ${x.location || x.notes ? `<p class="fos-doc__note">${x.location ? `<span>保管: ${esc(x.location)}</span>` : ''}${x.notes ? `<span>${esc(x.notes)}</span>` : ''}</p>` : ''}
         ${x.files.length ? `<ul class="fos-docfiles">${x.files.map((f) => `<li><a href="/api/document-files/${f.id}" target="_blank" rel="noopener">${svg(fileIcon(f.content_type))}<span class="fos-docfiles__name">${esc(f.name)}</span><span class="fos-muted">${fileSize(f.size)}</span></a><button class="fos-iconbtn fos-iconbtn--sm" data-file-del="${f.id}" data-name="${esc(f.name)}" aria-label="ファイルを外す">${svg('M6 6l12 12M18 6 6 18')}</button></li>`).join('')}</ul>` : ''}
         <label class="fos-btn fos-btn--ghost fos-btn--sm fos-doc__attach">${svg('M8 12.5l6-6a3 3 0 1 1 4.2 4.2l-7.4 7.4a5 5 0 0 1-7-7L11 4')}ファイルを付ける<input type="file" multiple accept="application/pdf,image/*,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt" data-doc-up="${x.id}" hidden></label>
       </li>`).join('')}</ul>` : `<section class="fos-card">${emptyState('書類はまだありません。「書類を足す」から登録できます')}</section>`}`;
+  if (focusId) {
+    const card = main.querySelector(`[data-doc="${focusId}"]`);
+    if (!card) toast('その書類は見つかりませんでした', true);
+    else { card.classList.add('is-current'); setTimeout(() => card.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50); }
+  }
 
   main.onchange = async (e) => {
     const inp = e.target.closest('[data-doc-up]'); if (!inp || !inp.files.length) return;
@@ -5227,9 +5234,12 @@ async function viewDocuments(main) {
     try { await uploadDocFiles(+inp.dataset.docUp, [...inp.files]); toast('ファイルを付けました'); await viewDocuments(main); } catch (err) { toast(err.message, true); }
   };
   main.onclick = async (e) => {
-    const nw = e.target.closest('[data-doc-new]'), del = e.target.closest('[data-doc-del]'), fdel = e.target.closest('[data-file-del]');
+    const nw = e.target.closest('[data-doc-new]'), del = e.target.closest('[data-doc-del]'), fdel = e.target.closest('[data-file-del]'), link = e.target.closest('[data-doc-link]');
     try {
-      if (nw) { if (await documentDialog()) await viewDocuments(main); }
+      if (link) {
+        const url = `${location.origin}/#/documents/${link.dataset.docLink}`;
+        try { await navigator.clipboard.writeText(url); toast('リンクをコピーしました'); } catch { await askConfirm(`コピーできなかったので、ここから写してください: ${url}`, '閉じる'); }
+      } else if (nw) { if (await documentDialog()) await viewDocuments(main); }
       else if (fdel) {
         if (!await askConfirm(`「${fdel.dataset.name}」を外しますか？ファイルは消えます`)) return;
         await apiJSON('DELETE', `/api/document-files/${fdel.dataset.fileDel}`); toast('外しました'); await viewDocuments(main);
