@@ -1,5 +1,5 @@
 import { eventTime, idsOf, LISTED, PARTICIPANT_IDS, setParticipants } from './event-people';
-import { deleteDocumentFiles, attachLineMedia, prepareLineMedia, type PreparedLineMedia, attachBase64, decodeBase64File, documentUrl, fileUrl, issueUploadUrl } from './doc-files';
+import { deleteDocumentFiles, attachLineMedia, prepareLineMedia, type PreparedLineMedia, attachBase64, decodeBase64File, documentUrl, fileUrl, shareUrl, issueUploadUrl } from './doc-files';
 import type { Env, Member, ToolSpec } from './types';
 import { addDays, dayAfter, describeNow, nextDue, nextRoutineRun, nowAt, nowJST, todayJST } from './time';
 import { likeContains } from './like';
@@ -72,10 +72,10 @@ function lineMediaRefs(a: Record<string, any>): { message_id?: string; id?: numb
 // 付けたファイルの返事。url は、最後に付けたファイルを開いた書類の画面(LINE にはこれを返すと、その版が開く)
 async function attachFiles(ctx: Ctx, docId: number, media: PreparedLineMedia | null, file: ReturnType<typeof decodeBase64File> | null) {
   if (!media && !file) return {};
-  const out: { attached: { id: number }[]; skipped?: unknown[]; url?: string | null } = media ? await attachLineMedia(ctx.env, ctx.me, docId, media) : { attached: [] };
+  const out: { attached: { id: number; url: string | null }[]; skipped?: unknown[]; url?: string | null } = media ? await attachLineMedia(ctx.env, ctx.me, docId, media) : { attached: [] };
   if (file) out.attached.push(await attachBase64(ctx.env, ctx.me, docId, file));
   const last = out.attached.at(-1);
-  if (last) out.url = documentUrl(ctx.env, docId, last.id);
+  if (last) out.url = last.url ?? documentUrl(ctx.env, docId, last.id);
   return out;
 }
 
@@ -211,7 +211,7 @@ export const toolSpecs: ToolSpec[] = [
   },
   {
     name: 'add_document',
-    description: '書類を登録する。LINE のグループに送られた写真・PDF を、line_message_ids(または line_media_ids)でそのまま書類のファイルとして付けられる。自分で作ったファイル(記入した PDF など)は、小さければ file_name と file_base64 で、大きければ get_upload_url でもらった URL に上げて付ける。返事の url が書類の URL(家族OSの画面。ログインして開く)なので、LINE にはファイルの代わりにこれを返す。',
+    description: '書類を登録する。LINE のグループに送られた写真・PDF を、line_message_ids(または line_media_ids)でそのまま書類のファイルとして付けられる。自分で作ったファイル(記入した PDF など)は、小さければ file_name と file_base64 で、大きければ get_upload_url でもらった URL に上げて付ける。返事の url が、付けたファイルの共有リンク(貼るとファイルの名前とサムネが出て、開くとその版の書類の画面。中身はログインして見る)なので、LINE にはファイルの代わりにこれを返す。',
     parameters: S({
       title: str('書類の名前'),
       department: DEPT,
@@ -236,7 +236,7 @@ export const toolSpecs: ToolSpec[] = [
   },
   {
     name: 'get_upload_url',
-    description: '書類にファイルの本体を上げるための URL をもらう(60分だけ使える)。自分で作ったファイル(記入した PDF など)を書類に付けるときに使う。返った url の後ろに「/名前.拡張子」(URL エンコードする)を付けて PUT する。例: curl -sS -T "記入済み.pdf" "<url>/%E8%A8%98%E5%85%A5%E6%B8%88%E3%81%BF.pdf"。1つ30MBまで。PDF・写真・Word・Excel・PowerPoint・テキストが付けられる。書類がまだなければ、先に add_document で作る。上げたあと、LINE には書類の URL(document_url)を返す',
+    description: '書類にファイルの本体を上げるための URL をもらう(60分だけ使える)。自分で作ったファイル(記入した PDF など)を書類に付けるときに使う。返った url の後ろに「/名前.拡張子」(URL エンコードする)を付けて PUT する。例: curl -sS -T "記入済み.pdf" "<url>/%E8%A8%98%E5%85%A5%E6%B8%88%E3%81%BF.pdf"。1つ30MBまで。PDF・写真・Word・Excel・PowerPoint・テキストが付けられる。書類がまだなければ、先に add_document で作る。上げたあと、LINE には PUT の返事の document_url(そのファイルの共有リンク。貼るとファイルの名前とサムネが出る)を返す',
     parameters: S({ document_id: int('ファイルを付ける書類の id') }, ['document_id']),
   },
   {
@@ -952,14 +952,14 @@ const handlers: Record<string, Handler> = {
     }
     return (await ctx.env.DB.prepare(
       `SELECT x.id, x.title, d.name AS department, ${col('x.owner_id', 'owner')}, x.expires_on, x.location, x.notes,
-         (SELECT json_group_array(json_object('id', f.id, 'name', f.name, 'content_type', f.content_type, 'size', f.size))
+         (SELECT json_group_array(json_object('id', f.id, 'name', f.name, 'content_type', f.content_type, 'size', f.size, 'share_token', f.share_token, 'has_thumb', f.thumb_key IS NOT NULL))
           FROM (SELECT * FROM document_files WHERE document_id = x.id ORDER BY id) f) AS files
        FROM documents x JOIN departments d ON d.id = x.department_id
        ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY x.expires_on IS NULL, x.expires_on LIMIT 100`,
     ).bind(...binds).all<any>()).results.map((r) => ({
       ...r, url: documentUrl(ctx.env, r.id),
-      // url はそのファイルを開いた書類の画面(家族に渡すのはこれ)、file_url はファイルそのもの(ログインして読む)
-      files: JSON.parse(r.files ?? '[]').map((f: any) => ({ ...f, url: documentUrl(ctx.env, r.id, f.id), file_url: fileUrl(ctx.env, f.id) })),
+      // url はそのファイルの共有リンク(家族に渡すのはこれ。貼ると名前とサムネが出て、開くとそのファイルの書類の画面。中身はログインが要る)、file_url はファイルそのもの
+      files: JSON.parse(r.files ?? '[]').map(({ share_token, has_thumb, ...f }: any) => ({ ...f, has_thumb: !!has_thumb, url: shareUrl(ctx.env, share_token) ?? documentUrl(ctx.env, r.id, f.id), file_url: fileUrl(ctx.env, f.id) })),
     }));
   },
 
@@ -1003,7 +1003,7 @@ const handlers: Record<string, Handler> = {
     return {
       url: t.url, document: doc.title, document_url: documentUrl(ctx.env, Number(doc.id)), expires_at: t.expires_at,
       how: `curl -sS -T "ファイル" "${t.url}/<名前.拡張子>"(名前は URL エンコードする)`,
-      note: 'この URL は秘密として扱い、LINE・記録・メモに書かないでください。家族に伝えるのは document_url(書類の URL)です',
+      note: 'この URL は秘密として扱い、LINE・記録・メモに書かないでください。家族に伝えるのは、上げたときの返事の document_url(そのファイルの共有リンク)です',
     };
   },
 
