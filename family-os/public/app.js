@@ -1208,25 +1208,28 @@ async function mountThread(box, th, { placeholder = '返信を書く', submit = 
         files = fs;
         paint(next, !!res?.secretary);
         onCount?.(next.length);
-        // 家庭秘書に返信を頼んだときは、届くまで(長くて3分)ときどき見に行く
-        if (res?.secretary) {
-          const until = Date.now() + 180000;
-          const poll = async () => {
-            if (!box.isConnected || box.hidden) return;
-            const cs = await threadComments(th).catch(() => null);
-            if (cs) files = await threadFiles(th);
-            const got = cs && cs.slice(next.length).some((c) => c.by === SECRETARY);
-            if (got || Date.now() > until) { if (cs) { paint(cs); onCount?.(cs.length); } return; }
-            setTimeout(poll, 5000);
-          };
-          setTimeout(poll, 5000);
-        }
+        if (res?.secretary) waitSecretaryReply(th, next.length, async (cs) => { files = await threadFiles(th).catch(() => files); paint(cs); onCount?.(cs.length); }, () => box.isConnected && !box.hidden);
       } catch (err) { sendBtn.disabled = false; toast(err.message, true); }
     };
     if (!cs.length && focus) ta.focus();
   };
   try { const [cs, fs] = await Promise.all([threadComments(th), threadFiles(th)]); files = fs; paint(cs); } catch (err) { box.innerHTML = `<p class="fos-muted">${esc(err.message)}</p>`; }
 }
+// 家庭秘書に返信を頼んだあと、届くまで(長くて3分)ときどき見に行く。after は頼んだときのコメントの数、done は届いた(または待ちきった)ときの描き直し、alive は欄がまだ画面にあるか
+function waitSecretaryReply(th, after, done, alive) {
+  const until = Date.now() + 180000;
+  const poll = async () => {
+    if (!alive()) return;
+    const cs = await threadComments(th).catch(() => null);
+    if (!alive()) return;
+    const got = cs && cs.slice(after).some((c) => c.by === SECRETARY);
+    if (got || Date.now() > until) { if (cs) done(cs); return; }
+    setTimeout(poll, 5000);
+  };
+  setTimeout(poll, 5000);
+}
+// タスクのコメント欄はアイコンも枝もない平らな並びなので、「考えています」もコメントと同じ形で出す(タイムラインの返信は mountThread の形)
+const secretaryTypingItem = () => `<li class="fos-panel__typing fos-reply--typing"><div class="fos-panel__cmeta"><strong>${SECRETARY}</strong></div><div class="fos-reply__text"><span class="fos-typing"><i></i><i></i><i></i></span><span class="fos-ai-text">返信を考えています</span></div></li>`;
 // サーバーの時刻を Date で読める形に(今は RFC 3339 のまま。古い「YYYY-MM-DD HH:MM:SS」の UTC も読む)
 const isoUtc = (t) => (!t ? t : t.includes('T') ? t : `${t.replace(' ', 'T')}Z`);
 
@@ -1626,7 +1629,18 @@ async function openTaskPanel(id, onChange) {
     wireMention(form.body);
     const post = async (done) => {
       const body = form.body.value.trim(); if (!body) return;
-      try { const r = await api('add_task_comment', { id, body }); if (done) await api('update_task', { id, status: 'done' }); changed = true; toast(r?.secretary ? '家庭秘書に頼みました。返信が届いたら知らせます' : done ? '書いて完了にしました' : 'コメントしました'); await paint(); } catch (err) { toast(err.message, true); }
+      try {
+        const r = await api('add_task_comment', { id, body }); if (done) await api('update_task', { id, status: 'done' }); changed = true;
+        toast(r?.secretary ? '家庭秘書に頼みました。返信が届いたら知らせます' : done ? '書いて完了にしました' : 'コメントしました');
+        await paint();
+        // 家庭秘書に頼んだときは、返信が届くまで「考えています」を出し、届いたら描き直す
+        if (r?.secretary) {
+          const list = panel.querySelector('.fos-panel__comments');
+          list?.insertAdjacentHTML('beforeend', secretaryTypingItem());
+          const n = list ? list.querySelectorAll('li:not(.fos-panel__typing)').length : 0;
+          waitSecretaryReply(`task:${id}`, n, () => paint(), () => panel.isConnected);
+        }
+      } catch (err) { toast(err.message, true); }
     };
     form.onsubmit = (e) => { e.preventDefault(); post(false); };
     panel.querySelector('[data-p-comment-done]')?.addEventListener('click', () => post(true));
