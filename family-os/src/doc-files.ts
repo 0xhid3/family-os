@@ -52,13 +52,14 @@ async function storeFile(env: Env, me: Member, docId: number, rawName: string, t
   const row = await env.DB.prepare(
     `INSERT INTO document_files (document_id, name, content_type, size, r2_key, uploaded_by) VALUES (?, ?, ?, ?, ?, ?) RETURNING id`,
   ).bind(docId, name, type, len, key, me.id).first<{ id: number }>();
-  return { id: row!.id, name, size: len, content_type: type, url: fileUrl(env, row!.id) };
+  return { id: row!.id, name, size: len, content_type: type, url: documentUrl(env, docId, row!.id), file_url: fileUrl(env, row!.id) };
 }
 
 // ───────── URL ─────────
 const appUrl = (env: Env) => (env.APP_URL ?? '').replace(/\/$/, '');
 // 書類の画面(その書類のところまで送る)と、ファイルそのもの。どちらも開くにはログインが要る
-export const documentUrl = (env: Env, id: number) => (env.APP_URL ? `${appUrl(env)}/#/documents/${id}` : null);
+// 書類の画面の URL。fileId を付けると、そのファイルを開いた画面(書類にファイルがいくつかあるとき、どの版を見せるか)
+export const documentUrl = (env: Env, id: number, fileId?: number | null) => (env.APP_URL ? `${appUrl(env)}/#/documents/${id}${fileId ? `/${fileId}` : ''}` : null);
 export const fileUrl = (env: Env, id: number) => (env.APP_URL ? `${appUrl(env)}/api/document-files/${id}` : null);
 
 // 名前の拡張子から種類を決める(curl -T などで、種類を付けずに送られたとき)
@@ -110,7 +111,7 @@ export async function handleDocUpload(req: Request, env: Env, pathname: string):
   if (len > MAX_SIZE) return err('ファイルが大きすぎます(30MB まで)', 413);
   const { document_id, ...me } = t;
   const f = await storeFile(env, me as Member, document_id, name, type, req.body, len);
-  return json({ ok: true, document_id, document_url: documentUrl(env, document_id), file: f });
+  return json({ ok: true, document_id, document_url: f.url, file: f });
 }
 
 // add_document・update_document の file_base64。小さいもの向け(大きいものは get_upload_url)
@@ -192,7 +193,7 @@ export async function prepareLineMedia(env: Env, refs: { message_id?: string; id
 }
 
 export async function attachLineMedia(env: Env, me: Member, docId: number, p: PreparedLineMedia) {
-  const attached: { id: number; name: string; content_type: string; size: number; url: string | null }[] = [];
+  const attached: { id: number; name: string; content_type: string; size: number; url: string | null; file_url: string | null }[] = [];
   const skipped = [...p.skipped];
   for (const { label, row, type } of p.items) {
     const key = `docs/${docId}/line-${row.id}`;
@@ -208,7 +209,7 @@ export async function attachLineMedia(env: Env, me: Member, docId: number, p: Pr
     const r = await env.DB.prepare(
       `INSERT INTO document_files (document_id, name, content_type, size, r2_key, uploaded_by) VALUES (?, ?, ?, ?, ?, ?) RETURNING id`,
     ).bind(docId, name, type, obj.size, key, me.id).first<{ id: number }>();
-    attached.push({ id: r!.id, name, content_type: type, size: obj.size, url: fileUrl(env, r!.id) });
+    attached.push({ id: r!.id, name, content_type: type, size: obj.size, url: documentUrl(env, docId, r!.id), file_url: fileUrl(env, r!.id) });
   }
   return { attached, ...(skipped.length ? { skipped } : {}) };
 }

@@ -642,6 +642,7 @@ async function route() {
   }
   markNav(path === '' ? 'home' : head === 'albums' ? 'albums' : head === 'routines' ? 'routines' : head === 'documents' ? 'documents' : head === 'finance' ? `finance/${arg || 'pl'}` : head === 'baby' ? `baby/${babyState.tab}` : path);
   const main = $('#main');
+  document.title = appName();   // 書類の画面などは、開いたものの名前に変える
   const stopSkel = watchSkeletons(main);
   main.innerHTML = skel('page');
   try {
@@ -5293,9 +5294,10 @@ const docIcon = (d) => (d.files.length ? extIcon(d.files[0].name) : '<span class
 const FOLDER_ICON = '<svg class="fos-drive__folder" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2.2h8.4A1.5 1.5 0 0 1 21 8.7v8.8A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>';
 // 有効期限(30日以内・過ぎたものは目立たせる)
 const expCell = (d) => (d ? `<span class="${d <= addDays(today(), 30) ? 'is-late' : 'fos-muted'}">${d < today() ? '期限切れ ' : ''}${d.replace(/-/g, '/')}</span>` : '<span class="fos-muted">—</span>');
-const docLink = (id) => `${location.origin}/#/documents/${id}`;
-async function copyDocLink(id) {
-  const url = docLink(id);
+// fileId を付けると、そのファイル(版)を開いたリンクになる
+const docLink = (id, fileId = null) => `${location.origin}/#/documents/${id}${fileId ? `/${fileId}` : ''}`;
+async function copyDocLink(id, fileId = null) {
+  const url = docLink(id, fileId);
   try { await navigator.clipboard.writeText(url); toast('リンクをコピーしました'); }
   catch { await askConfirm(`コピーできなかったので、ここから写してください: ${url}`, '閉じる'); }
 }
@@ -5447,10 +5449,37 @@ async function viewDocuments(main) {
 
 // 書類1つのページ(#/documents/<id>)。左にファイルの中身(PDF・写真はそのまま見られる)、右に書類の情報とファイルの一覧。
 // 家庭秘書が LINE に返すのはこのページの URL
+// PDF: パソコンはブラウザの PDF の画面でそのまま見せる。スマホ(Android の Chrome は埋め込めず、iPhone は1ページ目しか出ない)は、
+// pdf.js(public/vendor。家族OS の中から読む)でページを絵にして縦に並べる
+const PDFJS = '/vendor/pdfjs-4.10.38';
+const nativePdf = () => navigator.pdfViewerEnabled !== false && !matchMedia('(pointer: coarse)').matches;
+let pdfjsLib = null;
+async function renderPdf(box, url, maxPages = 50) {
+  if (!pdfjsLib) { pdfjsLib = await import(`${PDFJS}/pdf.min.mjs`); pdfjsLib.GlobalWorkerOptions.workerSrc = `${PDFJS}/pdf.worker.min.mjs`; }
+  const doc = await pdfjsLib.getDocument({ url, cMapUrl: `${PDFJS}/cmaps/`, cMapPacked: true, standardFontDataUrl: `${PDFJS}/standard_fonts/`, isEvalSupported: false }).promise;
+  box.innerHTML = '<div class="fos-preview__pages"></div>';
+  const wrap = box.firstChild;
+  const width = Math.max(wrap.clientWidth - 16, 200);
+  const n = Math.min(doc.numPages, maxPages);
+  for (let i = 1; i <= n; i++) {
+    if (!wrap.isConnected) return;   // ほかの画面に移った
+    const page = await doc.getPage(i);
+    const scale = (width / page.getViewport({ scale: 1 }).width) * Math.min(window.devicePixelRatio || 1, 2);
+    const vp = page.getViewport({ scale });
+    const c = document.createElement('canvas');
+    c.className = 'fos-preview__page'; c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+    c.setAttribute('role', 'img'); c.setAttribute('aria-label', `${i}ページ目`);
+    wrap.append(c);
+    await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+  }
+  if (doc.numPages > n) wrap.insertAdjacentHTML('beforeend', `<p class="fos-muted fos-preview__more">ここまで ${n} ページ(全部で ${doc.numPages} ページ)。続きは「ダウンロード」から開いてください</p>`);
+}
 async function viewDocument(main, id, fileId = null) {
   const d = (await api('list_documents', {})).find((x) => x.id === id);
   if (!d) { main.innerHTML = `${pageHead('書類', '', '共通の機能')}<section class="fos-card">${emptyState('この書類は見つかりませんでした。消されたかもしれません')}<p class="fos-drive__back"><a class="fos-btn fos-btn--ghost fos-btn--sm" href="#/documents">書類の一覧へ</a></p></section>`; return; }
-  const cur = d.files.find((f) => f.id === fileId) ?? d.files[0] ?? null;
+  // ファイルを指さずに開いたときは、いちばん新しく付けたファイル(最新の版)を見せる
+  const cur = d.files.find((f) => f.id === fileId) ?? d.files.at(-1) ?? null;
+  document.title = `${cur?.name ?? d.title} - ${appName()}`;
   const url = cur ? `/api/document-files/${cur.id}` : '';
   const ext = cur ? extOf(cur.name) : '';
   const box = document.createElement('div');
@@ -5479,7 +5508,7 @@ async function viewDocument(main, id, fileId = null) {
     </div>`;
   main.replaceChildren(box);
   const reload = () => viewDocument(main, id, cur?.id ?? null);
-  box.querySelector('[data-pv-link]').onclick = () => copyDocLink(d.id);
+  box.querySelector('[data-pv-link]').onclick = () => copyDocLink(d.id, cur?.id);
   // 情報を直す(変えた項目だけ送る)
   const form = box.querySelector('[data-pv-meta]'), saveBtn = form.querySelector('button');
   form.addEventListener('input', () => { saveBtn.disabled = false; });
@@ -5516,7 +5545,8 @@ async function viewDocument(main, id, fileId = null) {
   if (!cur) return;
   const body = box.querySelector('.fos-preview__body');
   (async () => {
-    if (ext === 'pdf') body.innerHTML = `<iframe class="fos-preview__frame" src="${url}" title="${esc(cur.name)}"></iframe>`;
+    if (ext === 'pdf' && nativePdf()) body.innerHTML = `<iframe class="fos-preview__frame" src="${url}" title="${esc(cur.name)}"></iframe>`;
+    else if (ext === 'pdf') await renderPdf(body, url);
     else if (['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext)) body.innerHTML = `<img class="fos-preview__img" src="${url}" alt="${esc(cur.name)}">`;
     else if (ext === 'txt') { const r = await fetch(url); if (!r.ok) throw new Error(`読めませんでした(${r.status})`); const pre = document.createElement('pre'); pre.className = 'fos-preview__pre'; pre.textContent = (await r.text()).slice(0, 400000); body.replaceChildren(pre); }
     else body.innerHTML = `<div class="fos-preview__none"><p class="fos-muted">この種類のファイルは、ここでは表示できません。「ダウンロード」から開いてください</p></div>`;
