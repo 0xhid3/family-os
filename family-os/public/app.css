@@ -1261,6 +1261,7 @@ body.is-signed-out .fos-main { margin-left: 0; }
 .fos-panel__notes, .fos-panel__cform textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--layer); color: var(--text); font: inherit; font-size: 14px; line-height: 1.6; resize: vertical; }
 .fos-panel__comments, .fos-panel__activity { margin: 0 0 12px; padding: 0; list-style: none; }
 .fos-panel__comments > li { padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 14px; line-height: 1.6; }
+.fos-panel__comments > li.fos-panel__typing { border-bottom: 0; }
 .fos-panel__cmeta { display: flex; gap: 8px; align-items: baseline; margin-bottom: 2px; font-size: 13px; }
 .fos-panel__activity li { padding: 6px 0; font-size: 13px; }
 /* タスクの表は、画面ではなく一覧の枠の幅で詰める(右に詳しい表示を並べて一覧が細くなったときも、詰めた形にする) */
