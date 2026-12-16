@@ -69,10 +69,13 @@ function lineMediaRefs(a: Record<string, any>): { message_id?: string; id?: numb
   return refs;
 }
 // 書類にファイルを付ける(LINE の写真・PDF と、file_base64 のファイル)。付けたものは attached にまとめて返す
+// 付けたファイルの返事。url は、最後に付けたファイルを開いた書類の画面(LINE にはこれを返すと、その版が開く)
 async function attachFiles(ctx: Ctx, docId: number, media: PreparedLineMedia | null, file: ReturnType<typeof decodeBase64File> | null) {
   if (!media && !file) return {};
-  const out: { attached: unknown[]; skipped?: unknown[] } = media ? await attachLineMedia(ctx.env, ctx.me, docId, media) : { attached: [] };
+  const out: { attached: { id: number }[]; skipped?: unknown[]; url?: string | null } = media ? await attachLineMedia(ctx.env, ctx.me, docId, media) : { attached: [] };
   if (file) out.attached.push(await attachBase64(ctx.env, ctx.me, docId, file));
+  const last = out.attached.at(-1);
+  if (last) out.url = documentUrl(ctx.env, docId, last.id);
   return out;
 }
 
@@ -955,7 +958,8 @@ const handlers: Record<string, Handler> = {
        ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY x.expires_on IS NULL, x.expires_on LIMIT 100`,
     ).bind(...binds).all<any>()).results.map((r) => ({
       ...r, url: documentUrl(ctx.env, r.id),
-      files: JSON.parse(r.files ?? '[]').map((f: any) => ({ ...f, url: fileUrl(ctx.env, f.id) })),
+      // url はそのファイルを開いた書類の画面(家族に渡すのはこれ)、file_url はファイルそのもの(ログインして読む)
+      files: JSON.parse(r.files ?? '[]').map((f: any) => ({ ...f, url: documentUrl(ctx.env, r.id, f.id), file_url: fileUrl(ctx.env, f.id) })),
     }));
   },
 

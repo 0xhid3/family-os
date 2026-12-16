@@ -1503,6 +1503,9 @@ dialog.fos-modal--wide { width: min(760px, calc(100% - 24px)); max-height: calc(
 .fos-preview__none .fos-btn { margin-top: 10px; }
 .fos-preview__frame { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
 .fos-preview__img { display: block; max-width: 100%; margin: 16px auto; }
+.fos-preview__pages { display: grid; gap: 8px; padding: 8px; }
+.fos-preview__page { display: block; width: 100%; height: auto; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .12); }
+.fos-preview__more { margin: 4px 0 8px; text-align: center; font-size: 13px; }
 .fos-preview__pre { margin: 0; padding: 16px 20px; font: 12.5px/1.7 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-word; }
 @media (max-width: 760px) {
   .fos-preview--page { height: auto; min-height: calc(100dvh - var(--bar-h) - 40px); }
@@ -1510,6 +1513,7 @@ dialog.fos-modal--wide { width: min(760px, calc(100% - 24px)); max-height: calc(
   .fos-preview__name { flex: 1 1 0; min-width: calc(100% - 96px); }
   .fos-preview__main { grid-template-columns: minmax(0, 1fr); }
   .fos-preview__body { min-height: 60vh; }
+  .fos-preview__body:has(.fos-preview__pages) { max-height: 75vh; }   /* PDF のページは枠の中で送る(下のファイル・情報が遠くならないように) */
   .fos-preview.is-nofile .fos-preview__body { min-height: 0; }
   .fos-preview__side { border-left: 0; border-top: 1px solid var(--border); }
 }
