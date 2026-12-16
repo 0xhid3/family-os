@@ -534,8 +534,78 @@ async function passkeyPrompt(anchor) {
   };
 }
 
+// ───────── 全体の検索(src/search.ts の search_all) ─────────
+// 上のバーの虫めがね・⌘K(Ctrl+K)・「/」で開く。種類ごとに5件まで出し、「もっと見る」でその種類を20件まで
+const SEARCH_ICON = 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5 20 20';
+const SEARCH_KIND_ICON = {
+  tasks: 'M7 4.5h10a2.5 2.5 0 0 1 2.5 2.5v10a2.5 2.5 0 0 1-2.5 2.5H7A2.5 2.5 0 0 1 4.5 17V7A2.5 2.5 0 0 1 7 4.5zm1.5 7.5 2.5 2.5 4.5-5',
+  documents: 'M7 3.5h7l4 4v13H7zM14 3.5v4h4',
+  events: 'M6.5 5.5h11a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2v-10a2 2 0 0 1 2-2zM4.5 10h15M9 3.5v4M15 3.5v4',
+  insights: 'M12 3.5l1.9 4.6 4.6 1.9-4.6 1.9L12 16.5l-1.9-4.6L5.5 10l4.6-1.9zM18.5 15l.8 1.9 1.9.8-1.9.8-.8 1.9-.8-1.9-1.9-.8 1.9-.8z',
+  mails: 'M5.5 5.5h13a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2zM4 7l8 6 8-6',
+  contacts: 'M12 12a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM5 20c1.2-3.5 3.8-5 7-5s5.8 1.5 7 5',
+  minutes: 'M5 5.5h14v10H9.5L5 19.5z',
+  rules: 'M5.5 4.5h10a3 3 0 0 1 3 3v12h-10a3 3 0 0 1-3-3zM5.5 16.5a3 3 0 0 1 3-3h10',
+  line: 'M4.5 11.5c0-3.9 3.4-7 7.5-7s7.5 3.1 7.5 7-3.4 7-7.5 7c-1 0-2-.2-2.9-.5L5 19.5l1-3.4c-1-1.3-1.5-2.9-1.5-4.6z',
+  home: 'M4.5 10.5 12 4.5l7.5 6V19a1 1 0 0 1-1 1h-4v-5.5h-5V20h-4a1 1 0 0 1-1-1z',
+  albums: 'M6 5h12a2.5 2.5 0 0 1 2.5 2.5v9A2.5 2.5 0 0 1 18 19H6a2.5 2.5 0 0 1-2.5-2.5v-9A2.5 2.5 0 0 1 6 5zM4 17l5-4.5 4 3.5 3-2.5 4 3.5',
+  notes: 'M12 4.5a5.5 5.5 0 0 0-3 10.1V17h6v-2.4a5.5 5.5 0 0 0-3-10.1zM9.5 20h5',
+};
+const searchState = { q: '' };
+function searchHit(kind, h) {
+  const img = h.thumb ? `<img src="${photoSrc(h.thumb, true)}" alt="" loading="lazy">` : svg(SEARCH_KIND_ICON[kind] ?? SEARCH_ICON);
+  return `<a class="fos-albumhit" href="${esc(h.route)}" data-kind="${esc(kind)}">
+    <span class="fos-albumhit__img">${img}</span>
+    <span class="fos-albumhit__text"><strong>${esc(h.title ?? '')}</strong>${h.sub ? `<span>${esc(h.sub)}</span>` : ''}${h.snippet ? `<span>${esc(h.snippet)}</span>` : ''}</span></a>`;
+}
+const searchGroup = (g) => `<section class="fos-card fos-card--pad fos-albumhits" data-group="${esc(g.kind)}"><h2 class="fos-h4">${esc(g.label)} <span class="fos-muted">${g.items.length}${g.more ? '+' : ''}件</span></h2>
+  <div class="fos-albumhits__list">${g.items.map((h) => searchHit(g.kind, h)).join('')}</div>
+  ${g.more ? `<div class="fos-form__actions"><button type="button" class="fos-btn fos-btn--ghost fos-btn--sm" data-search-more="${esc(g.kind)}">もっと見る</button></div>` : ''}</section>`;
+async function viewSearch(main) {
+  main.innerHTML = `${pageHead('検索', 'タスク・書類・予定・提案・メール・LINE・アルバムなどを、まとめて探します', '共通の機能')}
+    <div class="fos-albumsearch"><span class="fos-albumsearch__icon">${svg(SEARCH_ICON)}</span><input type="search" id="search-q" placeholder="言葉で探す(空白で区切ると、すべてを含むもの)" autocomplete="off" enterkeyhint="search" aria-label="家族OS 全体を探す" value="${esc(searchState.q)}"></div>
+    <div id="search-out"></div>`;
+  const input = $('#search-q', main), out = $('#search-out', main);
+  let seq = 0, timer;
+  const load = async () => {
+    const q = searchState.q.trim();
+    if (!q) { out.innerHTML = emptyState('探したい言葉を入れてください'); return; }
+    const my = ++seq;
+    out.innerHTML = skel('rows', 3);
+    let r; try { r = await api('search_all', { q }); } catch (err) { if (my === seq) out.innerHTML = `<div class="fos-notice fos-notice--error">${esc(err.message)}</div>`; return; }
+    if (my !== seq) return;
+    out.innerHTML = r.results.length ? r.results.map(searchGroup).join('') : emptyState(`「${q}」に当てはまるものはありません`);
+  };
+  input.addEventListener('input', () => { searchState.q = input.value; clearTimeout(timer); timer = setTimeout(load, 300); });
+  out.addEventListener('click', async (e) => {
+    const more = e.target.closest('[data-search-more]');
+    if (more) {
+      more.disabled = true;
+      try {
+        const r = await api('search_all', { q: searchState.q.trim(), kinds: [more.dataset.searchMore], limit: 20 });
+        const g = r.results[0]; if (g) more.closest('[data-group]').outerHTML = searchGroup({ ...g, more: false });
+      } catch (err) { more.disabled = false; toast(err.message, true); }
+      return;
+    }
+    // LINE は1通ずつの画面がないので、会話の画面で同じ言葉を探した状態で開く
+    const a = e.target.closest('a[data-kind="line"]'); if (a) lineState.q = searchState.q.trim();
+  });
+  input.focus();
+  await load();
+}
+// ⌘K(Ctrl+K)、または書く欄の外で「/」を押すと検索を開く
+document.addEventListener('keydown', (e) => {
+  const typing = e.target.closest?.('input, textarea, select, [contenteditable="true"]');
+  if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') || (e.key === '/' && !typing && !e.metaKey && !e.ctrlKey && !e.altKey)) {
+    if (document.body.classList.contains('is-signed-out')) return;
+    e.preventDefault();
+    if (location.hash === '#/search') $('#search-q')?.focus(); else location.hash = '#/search';
+  }
+});
+
 // ───────── ルーティング ─────────
 const routes = {
+  search: viewSearch,
   '': viewHome,
   tasks: viewTasks,
   calendar: viewCalendar,

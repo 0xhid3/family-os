@@ -28,6 +28,7 @@ import { prefToolSpecs, prefHandlers } from './prefs';
 import { routineRunToolSpecs, routineRunHandlers, logCompletion, recentRunsByRoutine, runRoutineNow } from './routine-runs';
 import { schoolRunToolSpecs, schoolRunHandlers, afterEventChange } from './school-run';
 import { lineArchiveToolSpecs, lineArchiveHandlers } from './line-archive';
+import { searchToolSpecs, searchHandlers } from './search';
 import { hasPush, notify, notifySafe } from './notify';
 import { notifyTaskChange, taskUrl, type TaskRow } from './task-notify';
 import { avatarUrl } from './member-avatar';
@@ -1341,6 +1342,8 @@ toolSpecs.push(...schoolRunToolSpecs);
 Object.assign(handlers, schoolRunHandlers);
 toolSpecs.push(...lineArchiveToolSpecs);
 Object.assign(handlers, lineArchiveHandlers);
+toolSpecs.push(...searchToolSpecs);
+Object.assign(handlers, searchHandlers);
 
 // 開始日は期限より後にできない(ガントの棒が逆向きになる)
 function checkSpan(start: string | null, due: string | null) {
