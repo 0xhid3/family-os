@@ -21,7 +21,7 @@ import { importBaby } from './baby-import';
 import { importFoods } from './weaning';
 import { albumImport } from './album-import';
 import { handleLineWebhook, handleLineMediaLink, retryLineMedia } from './line-archive';
-import { handleDocUpload } from './doc-files';
+import { handleDocUpload, handleDocShare } from './doc-files';
 
 // Worker が返すすべての応答に付けるセキュリティのヘッダー(public/ の静的ファイルには public/_headers が付く)。
 // 応答がすでに決めているもの(写真の CSP など)は上書きしない
@@ -61,6 +61,8 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     if (req.method === 'GET' && url.pathname.startsWith('/line/media/')) return handleLineMediaLink(env, url.pathname);
     // 家庭秘書など AI が、道具の get_upload_url でもらった券で書類にファイルを上げる(src/doc-files.ts)
     if (url.pathname.startsWith('/doc-upload/')) return handleDocUpload(req, env, url.pathname);
+    // 書類のファイルの共有リンク: 貼るとファイルの名前とサムネが出る。開くと書類の画面へ(中身はログインが要る。src/doc-files.ts)
+    if (url.pathname.startsWith('/d/')) return handleDocShare(req, env, url.pathname);
     if (url.pathname.startsWith('/api/')) return handleApi(req, env, url.pathname, ctx);
     if (url.pathname.startsWith('/brand/')) { const r = await handleBrandAsset(req, env, url.pathname); if (r) return r; }
 

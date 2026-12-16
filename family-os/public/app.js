@@ -5294,10 +5294,10 @@ const docIcon = (d) => (d.files.length ? extIcon(d.files[0].name) : '<span class
 const FOLDER_ICON = '<svg class="fos-drive__folder" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2.2h8.4A1.5 1.5 0 0 1 21 8.7v8.8A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>';
 // 有効期限(30日以内・過ぎたものは目立たせる)
 const expCell = (d) => (d ? `<span class="${d <= addDays(today(), 30) ? 'is-late' : 'fos-muted'}">${d < today() ? '期限切れ ' : ''}${d.replace(/-/g, '/')}</span>` : '<span class="fos-muted">—</span>');
-// fileId を付けると、そのファイル(版)を開いたリンクになる
+// fileId を付けると、そのファイル(版)を開いたリンクになる。shared はそのファイルの共有リンク(/d/…。貼るとファイルの名前とサムネが出る)
 const docLink = (id, fileId = null) => `${location.origin}/#/documents/${id}${fileId ? `/${fileId}` : ''}`;
-async function copyDocLink(id, fileId = null) {
-  const url = docLink(id, fileId);
+async function copyDocLink(id, fileId = null, shared = null) {
+  const url = shared || docLink(id, fileId);
   try { await navigator.clipboard.writeText(url); toast('リンクをコピーしました'); }
   catch { await askConfirm(`コピーできなかったので、ここから写してください: ${url}`, '閉じる'); }
 }
@@ -5306,7 +5306,36 @@ async function uploadDocFiles(docId, files) {
     const res = await fetch(`/api/documents/${docId}/files`, { method: 'POST', headers: { 'content-type': f.type || 'application/octet-stream', 'x-file-name': encodeURIComponent(f.name) }, body: f });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(`${f.name}: ${data.error || `エラー(${res.status})`}`);
+    if (data.id) putDocThumb(data.id, f, f.type).catch(() => {});   // 共有リンクのプレビューに出すサムネ(作れなくても上げたファイルはそのまま)
   }
+}
+// 共有リンクを貼ったときに出すサムネ: PDF は1ページ目、写真はそのものを、幅 600px の JPEG にして上げる
+const THUMB_W = 600;
+async function makeDocThumb(blob, type) {
+  let canvas;
+  if (type === 'application/pdf') {
+    const lib = await loadPdfjs();
+    const doc = await lib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), cMapUrl: `${PDFJS}/cmaps/`, cMapPacked: true, standardFontDataUrl: `${PDFJS}/standard_fonts/`, isEvalSupported: false }).promise;
+    const page = await doc.getPage(1);
+    const vp = page.getViewport({ scale: THUMB_W / page.getViewport({ scale: 1 }).width });
+    canvas = document.createElement('canvas'); canvas.width = Math.floor(vp.width); canvas.height = Math.floor(vp.height);
+    const g = canvas.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: g, viewport: vp }).promise;
+    doc.destroy();
+  } else if (/^image\/(jpeg|png|webp|gif)$/.test(type)) {
+    const bmp = await createImageBitmap(blob);
+    const r = Math.min(1, THUMB_W / bmp.width);
+    canvas = document.createElement('canvas'); canvas.width = Math.round(bmp.width * r); canvas.height = Math.round(bmp.height * r);
+    const g = canvas.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, canvas.width, canvas.height);
+    g.drawImage(bmp, 0, 0, canvas.width, canvas.height); bmp.close();
+  } else return null;
+  return new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', 0.8));
+}
+async function putDocThumb(fileId, blob, type) {
+  const thumb = await makeDocThumb(blob, type);
+  if (!thumb) return;
+  const res = await fetch(`/api/document-files/${fileId}/thumb`, { method: 'PUT', headers: { 'content-type': 'image/jpeg' }, body: thumb });
+  if (!res.ok) throw new Error(`サムネ(${res.status})`);
 }
 const DOC_ACCEPT = 'application/pdf,image/*,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt';
 // 絞り込みは、書類のページを出たり入ったりしても覚えておく
@@ -5404,7 +5433,7 @@ async function viewDocuments(main) {
     const d = docs.find((x) => x.id === id); if (!d) return;
     const v = await askChoice(`「${d.title}」`, [{ value: 'open', label: '開く', primary: true }, { value: 'link', label: 'リンクをコピー' }, { value: 'del', label: '消す', danger: true }]);
     if (v === 'open') location.hash = `#/documents/${id}`;
-    else if (v === 'link') await copyDocLink(id);
+    else if (v === 'link') { const f = d.files.at(-1); await copyDocLink(id, f?.id, f?.url); }
     else if (v === 'del') {
       if (!await askConfirm(`「${d.title}」を消しますか？付いているファイル${d.files.length ? `(${d.files.length}件)` : ''}も消え、元に戻せません`)) return;
       await api('update_document', { id, delete: true }); toast('消しました'); await load();
@@ -5454,9 +5483,12 @@ async function viewDocuments(main) {
 const PDFJS = '/vendor/pdfjs-4.10.38';
 const nativePdf = () => navigator.pdfViewerEnabled !== false && !matchMedia('(pointer: coarse)').matches;
 let pdfjsLib = null;
+async function loadPdfjs() {
+  if (!pdfjsLib) { const lib = await import(`${PDFJS}/pdf.min.mjs`); lib.GlobalWorkerOptions.workerSrc = `${PDFJS}/pdf.worker.min.mjs`; pdfjsLib = lib; }
+  return pdfjsLib;
+}
 async function renderPdf(box, url, maxPages = 50) {
-  if (!pdfjsLib) { pdfjsLib = await import(`${PDFJS}/pdf.min.mjs`); pdfjsLib.GlobalWorkerOptions.workerSrc = `${PDFJS}/pdf.worker.min.mjs`; }
-  const doc = await pdfjsLib.getDocument({ url, cMapUrl: `${PDFJS}/cmaps/`, cMapPacked: true, standardFontDataUrl: `${PDFJS}/standard_fonts/`, isEvalSupported: false }).promise;
+  const doc = await (await loadPdfjs()).getDocument({ url, cMapUrl: `${PDFJS}/cmaps/`, cMapPacked: true, standardFontDataUrl: `${PDFJS}/standard_fonts/`, isEvalSupported: false }).promise;
   box.innerHTML = '<div class="fos-preview__pages"></div>';
   const wrap = box.firstChild;
   const width = Math.max(wrap.clientWidth - 16, 200);
@@ -5508,7 +5540,11 @@ async function viewDocument(main, id, fileId = null) {
     </div>`;
   main.replaceChildren(box);
   const reload = () => viewDocument(main, id, cur?.id ?? null);
-  box.querySelector('[data-pv-link]').onclick = () => copyDocLink(d.id, cur?.id);
+  box.querySelector('[data-pv-link]').onclick = () => copyDocLink(d.id, cur?.id, cur?.url);
+  // サムネがまだないファイル(LINE や家庭秘書が付けたもの)は、開いたときに作って上げる
+  if (cur && !cur.has_thumb && /^(application\/pdf|image\/(jpeg|png|webp|gif))$/.test(cur.content_type)) {
+    fetch(url).then((r) => (r.ok ? r.blob() : null)).then((b) => b && putDocThumb(cur.id, b, cur.content_type)).catch(() => {});
+  }
   // 情報を直す(変えた項目だけ送る)
   const form = box.querySelector('[data-pv-meta]'), saveBtn = form.querySelector('button');
   form.addEventListener('input', () => { saveBtn.disabled = false; });
