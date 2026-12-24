@@ -83,16 +83,18 @@ async function videoView(env: Env, table: Table, f: Row): Promise<'made' | 'skip
   return (await save(env, table, f.id, viewKey(f.r2_key, '.mp4'), data, 'video/mp4')) ? 'made' : 'skipped';
 }
 
-/** 軽い版のない動画を、新しい順に少しずつ作る(10分ごと) */
-export async function makeVideoViews(env: Env, max = 4): Promise<{ made: number; skipped: number; failed: number }> {
+/** 軽い版のない動画を、重いものから少しずつ作る(10分ごと。次の回と重ならないよう、4分たったら新しく始めない) */
+export async function makeVideoViews(env: Env, max = 30, budgetMs = 4 * 60_000): Promise<{ made: number; skipped: number; failed: number }> {
   const r = { made: 0, skipped: 0, failed: 0 };
   if (!env.MEDIA) return r;
+  const until = Date.now() + budgetMs;
   for (const table of ['photos', 'comment_files'] as const) {
     const rows = (await env.DB.prepare(
       `SELECT id, r2_key, content_type, size, view_key, view_tries FROM ${table}
-       WHERE kind = 'video' AND status = 'ready' AND view_key IS NULL AND view_tries < ? ORDER BY view_tries, id DESC LIMIT ?`,
+       WHERE kind = 'video' AND status = 'ready' AND view_key IS NULL AND view_tries < ? ORDER BY view_tries, size DESC, id DESC LIMIT ?`,
     ).bind(GIVE_UP, max).all<Row>()).results;
     for (const f of rows) {
+      if (Date.now() > until) return r;
       await env.DB.prepare(`UPDATE ${table} SET view_tries = view_tries + 1 WHERE id = ?`).bind(f.id).run();
       try { r[await videoView(env, table, f)]++; }
       catch (e) { r.failed++; console.error('video view failed', table, f.id, e); }
