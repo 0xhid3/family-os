@@ -31,6 +31,7 @@ import * as line from './line';
 import { findOgImage } from './insight-image';
 import { cleanCards, cleanCompare, cleanDone, cleanFlex, cleanPick, replyFlexMessages, replyPlainText } from './line-flex';
 import { atOf, toAt } from './time';
+import { parseRange, sendObject } from './media-view';
 
 const MAX_MEDIA = 500 * 1024 * 1024;   // これより大きいものは本体を残さない(記録だけ)
 const MAX_TRIES = 20;                  // 取り出せない写真・動画をやり直す回数(10分ごと)
@@ -215,17 +216,17 @@ async function mediaLink(env: Env, id: number): Promise<string | null> {
   return `${env.APP_URL.replace(/\/$/, '')}/line/media/${id}/${exp}/${await linkSig(env, id, exp)}`;
 }
 
-function mediaResponse(obj: R2ObjectBody, row: { r2_key: string; content_type: string | null; file_name: string | null }, download: boolean): Response {
+function mediaResponse(req: Request, obj: R2Object | R2ObjectBody, row: { r2_key: string; content_type: string | null; file_name: string | null }, download: boolean): Response {
   const headers = new Headers({
     'content-type': row.content_type || 'application/octet-stream', 'cache-control': 'private, max-age=86400',
     'x-content-type-options': 'nosniff', 'content-security-policy': "sandbox; default-src 'none'; img-src 'self'; media-src 'self'",
   });
   const inline = /^(image\/(jpeg|png|gif|webp)|video\/(mp4|quicktime)|audio\/)/.test(row.content_type ?? '') && !download;
   if (!inline) headers.set('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(row.file_name || row.r2_key.split('/').pop()!)}`);
-  return new Response(obj.body, { headers });
+  return sendObject(req, obj, headers, parseRange(req));
 }
 
-export async function handleLineMediaLink(env: Env, path: string): Promise<Response> {
+export async function handleLineMediaLink(req: Request, env: Env, path: string): Promise<Response> {
   const m = path.match(/^\/line\/media\/(\d+)\/(\d+)\/([0-9a-f]{64})$/);
   if (!m || !env.LINE_CHANNEL_SECRET) return new Response('not found', { status: 404 });
   const id = Number(m[1]), exp = Number(m[2]);
@@ -233,9 +234,9 @@ export async function handleLineMediaLink(env: Env, path: string): Promise<Respo
   const [a, b] = await Promise.all([crypto.subtle.digest('SHA-256', enc(await linkSig(env, id, exp))), crypto.subtle.digest('SHA-256', enc(m[3]))]);
   if (!crypto.subtle.timingSafeEqual(a, b)) return new Response('not found', { status: 404 });
   const row = await env.DB.prepare(`SELECT r2_key, content_type, file_name FROM line_messages WHERE id = ? AND media_status = 'ready'`).bind(id).first<{ r2_key: string; content_type: string | null; file_name: string | null }>();
-  const obj = row ? await env.PHOTOS.get(row.r2_key) : null;
+  const obj = row ? await env.PHOTOS.get(row.r2_key, { range: parseRange(req), onlyIf: req.headers }) : null;
   if (!row || !obj) return new Response('not found', { status: 404 });
-  return mediaResponse(obj, row, false);
+  return mediaResponse(req, obj, row, false);
 }
 
 // ───────── 画面の API(親だけ) ─────────
@@ -276,9 +277,9 @@ export async function handleLineApi(req: Request, env: Env, me: Member, path: st
   let m: RegExpMatchArray | null;
   if (req.method === 'GET' && (m = path.match(/^\/api\/line\/media\/(\d+)$/))) {
     const row = await env.DB.prepare(`SELECT r2_key, content_type, file_name FROM line_messages WHERE id = ? AND media_status = 'ready'`).bind(Number(m[1])).first<{ r2_key: string; content_type: string; file_name: string | null }>();
-    const obj = row ? await env.PHOTOS.get(row.r2_key) : null;
+    const obj = row ? await env.PHOTOS.get(row.r2_key, { range: parseRange(req), onlyIf: req.headers }) : null;
     if (!row || !obj) return new Response('not found', { status: 404 });
-    return mediaResponse(obj, row, url.searchParams.get('download') === '1');
+    return mediaResponse(req, obj, row, url.searchParams.get('download') === '1');
   }
   if (req.method === 'POST' && (m = path.match(/^\/api\/line\/(\d+)\/photo$/))) {
     const b = (await req.json().catch(() => ({}))) as { photo_id?: unknown };

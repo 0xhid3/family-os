@@ -21,6 +21,7 @@ import { importBaby } from './baby-import';
 import { importFoods } from './weaning';
 import { albumImport } from './album-import';
 import { handleLineWebhook, handleLineMediaLink, retryLineMedia } from './line-archive';
+import { makeVideoViews } from './media-view';
 import { handleDocUpload, handleDocShare } from './doc-files';
 
 // Worker が返すすべての応答に付けるセキュリティのヘッダー(public/ の静的ファイルには public/_headers が付く)。
@@ -58,7 +59,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     // LINE の Webhook: 家族のグループの会話を残し、家庭秘書(Grok)にそのまま渡す(src/line-archive.ts)
     if (url.pathname === '/line/webhook') return handleLineWebhook(req, env, ctx);
     // 家庭秘書が LINE の写真を開く、15分だけの URL(get_line_media が渡す)
-    if (req.method === 'GET' && url.pathname.startsWith('/line/media/')) return handleLineMediaLink(env, url.pathname);
+    if (req.method === 'GET' && url.pathname.startsWith('/line/media/')) return handleLineMediaLink(req, env, url.pathname);
     // 家庭秘書など AI が、道具の get_upload_url でもらった券で書類にファイルを上げる(src/doc-files.ts)
     if (url.pathname.startsWith('/doc-upload/')) return handleDocUpload(req, env, url.pathname);
     // 書類のファイルの共有リンク: 貼るとファイルの名前とサムネが出る。開くと書類の画面へ(中身はログインが要る。src/doc-files.ts)
@@ -161,6 +162,8 @@ export default {
       // 読めていない保育園(ポピンズ)の日誌を読み直す(src/poppins.ts)
       ctx.waitUntil(processPoppins(env).then((r) => { if (r.saved) console.log('poppins', r.saved); }).catch((e) => console.error('poppins failed', e)));
       ctx.waitUntil(retryLineMedia(env).then((r) => { if (r.ready) console.log('line media', r.ready); }).catch((e) => console.error('line media retry failed', e)));
+      // 動画の軽い版を少しずつ作る(src/media-view.ts)
+      ctx.waitUntil(makeVideoViews(env).then((r) => { if (r.made || r.skipped || r.failed) console.log('video views', JSON.stringify(r)); }).catch((e) => console.error('video views failed', e)));
       return;
     }
     // 毎朝7時: 朝のまとめをベルと Web Push で届け、家族の LINE グループにも今日の予定とタスクを送る(src/reminders.ts。LINE をつなぐまでは送らない)

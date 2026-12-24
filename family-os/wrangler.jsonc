@@ -8,6 +8,9 @@
   "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "family-os-photos" }],
   // 家族会議の録音の文字起こし(Whisper。src/minutes-audio.ts)
   "ai": { "binding": "AI" },
+  // 写真・動画の、画面で見る用の軽い版を作る(src/media-view.ts)
+  "images": { "binding": "IMAGES" },
+  "media": { "binding": "MEDIA" },
   // 画面のファイル。合うファイルがないパス(/api・/login・/mcp・/webhook・/admin)は Worker が受ける
   "assets": { "directory": "./public", "binding": "ASSETS" },
   // メールを送る(送り・お迎えの招待を、担当の会社のカレンダーへ。src/school-run.ts)。

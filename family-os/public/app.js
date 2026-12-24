@@ -1075,7 +1075,7 @@ const commentFileUrl = (f, v = '') => `/api/comment-files/${f.id}/file${v}`;
 function commentFiles(files) {
   const media = files.filter((f) => f.kind !== 'file'), docs = files.filter((f) => f.kind === 'file');
   return `<div class="fos-cfiles">${media.map((f) => (f.kind === 'video'
-    ? `<video class="fos-cfiles__media" src="${commentFileUrl(f)}"${f.has_thumb ? ` poster="${commentFileUrl(f, '?v=thumb')}"` : ''} controls preload="none" playsinline></video>`
+    ? `<video class="fos-cfiles__media" src="${commentFileUrl(f, f.has_view ? '?v=view' : '')}"${f.has_thumb ? ` poster="${commentFileUrl(f, '?v=thumb')}"` : ''} controls preload="none" playsinline></video>`
     : `<a class="fos-cfiles__media" href="${commentFileUrl(f)}" target="_blank" rel="noopener"><img src="${commentFileUrl(f, f.has_thumb ? '?v=thumb' : '')}" alt="${esc(f.name)}" loading="lazy"></a>`)).join('')}
     ${docs.map((f) => `<a class="fos-btn fos-btn--ghost fos-btn--sm" href="${commentFileUrl(f)}" target="_blank" rel="noopener">${svg(CLIP_ICON)}${esc(f.name)}(${fmtBytes(f.size)})</a>`).join('')}</div>`;
 }
@@ -6035,6 +6035,8 @@ async function apiJSON(method, path, body) {
   return data;
 }
 const photoSrc = (id, thumb) => `/api/photos/${id}/file${thumb ? '?v=thumb' : ''}`;
+// 拡大表示で見る用の軽い版(src/media-view.ts)。動画は、できているときだけ使う(途中で替わると再生が壊れる)
+const viewSrc = (p) => (p.kind === 'video' && !p.has_view ? photoSrc(p.id) : `${photoSrc(p.id)}?v=view`);
 const PLAY = 'M8 5.5v13l11-6.5z';
 
 // ───────── まとめてダウンロード(zip をブラウザの中で作る。圧縮はしない。大きいときは分ける) ─────────
@@ -6575,7 +6577,8 @@ function readVideoFrame(src) {
       try { finish({ width: v.videoWidth, height: v.videoHeight, thumb: await canvasThumb(v, v.videoWidth, v.videoHeight) }); }
       catch { finish({ width: v.videoWidth, height: v.videoHeight }); }
     };
-    v.muted = true; v.playsInline = true; v.preload = 'auto';
+    v.muted = true; v.playsInline = true;
+    v.preload = typeof src === 'string' ? 'metadata' : 'auto';   // サーバーの動画は、1コマに要る分だけ読む
     v.onloadedmetadata = () => { v.currentTime = Math.min(0.5, (v.duration || 1) / 2); };
     v.onseeked = grab;
     // シークが返ってこないときは、読めた最初のコマを使う
@@ -6649,7 +6652,9 @@ function openViewer(album, startId, reload) {
   document.body.appendChild(el);
   document.body.style.overflow = 'hidden';
   let changed = false;
-  const close = () => { el.remove(); document.body.style.overflow = ''; document.removeEventListener('keydown', onKey); if (changed) reload(); };
+  // 見終わった動画の読み込みを止める(外しただけでは裏で読み続ける)
+  const stopVideo = () => el.querySelectorAll('video').forEach((v) => { v.pause(); v.removeAttribute('src'); v.load(); });
+  const close = () => { stopVideo(); el.remove(); document.body.style.overflow = ''; document.removeEventListener('keydown', onKey); if (changed) reload(); };
   // 前後へ: 並べた3枚(前・今・次)を横にすべらせてから描き直す
   let moving = false;
   const go = (d) => {
@@ -6704,11 +6709,12 @@ function openViewer(album, startId, reload) {
   el.addEventListener('pointerup', endDrag);
   el.addEventListener('pointercancel', endDrag);
 
-  // 前後の写真(すべらせたときに見える。動画は表紙の絵)
-  const peek = (q) => (!q ? '' : q.kind === 'video' ? (q.has_thumb ? `<img src="${photoSrc(q.id, true)}" alt="" draggable="false">` : '') : `<img src="${photoSrc(q.id)}" alt="" draggable="false">`);
+  // 前後の写真(すべらせたときに見える小さな絵)
+  const peek = (q) => (q?.has_thumb ? `<img src="${photoSrc(q.id, true)}" alt="" draggable="false">` : '');
   const paint = async () => {
     const p = list[i];
     const when2 = p.taken_at ? p.taken_at.replace('T', ' ').slice(0, p.taken_at.slice(11, 19) === '12:00:00' ? 10 : 16).replace(/-/g, '/') : '日付なし';
+    stopVideo();
     el.innerHTML = `
       <div class="fos-viewer__top">
         <span>${i + 1} / ${list.length}</span>
@@ -6724,8 +6730,8 @@ function openViewer(album, startId, reload) {
         <div class="fos-viewer__track">
           <div class="fos-viewer__slide" aria-hidden="true">${peek(list[i - 1])}</div>
           <div class="fos-viewer__slide">${p.kind === 'video'
-            ? `<video src="${photoSrc(p.id)}" controls playsinline preload="auto" ${p.has_thumb ? `poster="${photoSrc(p.id, true)}"` : ''}></video>`
-            : `<img src="${photoSrc(p.id)}" alt="${esc(p.caption || '')}" draggable="false">`}</div>
+            ? `<video src="${viewSrc(p)}" controls playsinline preload="auto" ${p.has_thumb ? `poster="${photoSrc(p.id, true)}"` : ''}></video>`
+            : `${peek(p)}<img class="fos-viewer__photo" src="${viewSrc(p)}" alt="${esc(p.caption || '')}" draggable="false">`}</div>
           <div class="fos-viewer__slide" aria-hidden="true">${peek(list[i + 1])}</div>
         </div>
         <button class="fos-viewer__nav fos-viewer__nav--next" data-act="next" aria-label="次へ" ${i === list.length - 1 ? 'hidden' : ''}>${svg('m10 7 5 5-5 5')}</button>
@@ -6740,6 +6746,10 @@ function openViewer(album, startId, reload) {
       <div class="fos-viewer__comments" hidden></div>`;
     // 動画は開いたら(すべらせて来たときも)すぐ再生する。音つきで流せないブラウザでは、音を消して流す(コントロールで音を出せる)
     const v = el.querySelector('.fos-viewer__slide:not([aria-hidden]) video');
+    // 写真は、いまの1枚を読み終えてから前後の写真を読んでおく(先に読むと通信を取り合う)
+    const photo = el.querySelector('.fos-viewer__photo');
+    const ahead = () => { if (list[i] === p) for (const q of [list[i + 1], list[i - 1]]) if (q?.kind === 'image') new Image().src = viewSrc(q); };
+    if (photo) { if (photo.complete) ahead(); else photo.onload = ahead; }
     v?.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
   };
   el.addEventListener('click', async (e) => {

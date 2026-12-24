@@ -1,6 +1,7 @@
 import type { Env, Member } from './types';
 import { MEDIA_TYPES, mediaType } from './album';
 import { parseFeedThread } from './feed';
+import { parseRange, sendObject } from './media-view';
 
 // 返信・メモ(コメント)に付ける写真・動画・ファイル。画面の返信の欄(タイムライン)とメールのメモから使う。
 //   付ける: POST /api/comment-files { th, comment_id, file_name, content_type, size, width, height } → { id }
@@ -126,7 +127,7 @@ async function list(env: Env, me: Member, th: unknown) {
   const t = await threadVisible(env, me, th);
   if (!t) return err('コメント欄が見つかりません', 404);
   const files = (await env.DB.prepare(
-    `SELECT id, comment_id, kind, name, content_type, size, width, height, thumb_key IS NOT NULL AS has_thumb
+    `SELECT id, comment_id, kind, name, content_type, size, width, height, thumb_key IS NOT NULL AS has_thumb, view_key IS NOT NULL AS has_view
      FROM comment_files WHERE th = ? AND status = 'ready' ORDER BY comment_id, id`,
   ).bind(t).all()).results;
   return json({ files });
@@ -137,33 +138,19 @@ async function serve(req: Request, env: Env, me: Member, id: number) {
   const f = await env.DB.prepare(`SELECT * FROM comment_files WHERE id = ? AND status = 'ready'`).bind(id).first<any>();
   if (!f || !(await threadVisible(env, me, f.th))) return new Response('not found', { status: 404 });
   const thumb = url.searchParams.get('v') === 'thumb' && f.thumb_key;
-  // 動画のシークのため Range に対応する(src/album.ts の getFile と同じ)
-  const mm = req.headers.get('range')?.match(/^bytes=(\d*)-(\d*)$/);
-  let range: R2Range | undefined;
-  if (!thumb && mm && (mm[1] || mm[2])) range = mm[1] ? { offset: Number(mm[1]), ...(mm[2] ? { length: Number(mm[2]) - Number(mm[1]) + 1 } : {}) } : { suffix: Number(mm[2]) };
-  const obj = await env.PHOTOS.get(thumb ? f.thumb_key : f.r2_key, { range, onlyIf: req.headers });
+  const view = url.searchParams.get('v') === 'view' && f.view_key;   // 動画の軽い版(src/media-view.ts)
+  const range = parseRange(req);
+  const obj = await env.PHOTOS.get(thumb ? f.thumb_key : view || f.r2_key, { range, onlyIf: req.headers });
   if (!obj) return new Response('not found', { status: 404 });
   const headers = new Headers();
-  headers.set('content-type', thumb ? (obj.httpMetadata?.contentType ?? 'image/jpeg') : f.content_type);
-  headers.set('etag', obj.httpEtag);
+  headers.set('content-type', thumb || view ? (obj.httpMetadata?.contentType ?? 'image/jpeg') : f.content_type);
   headers.set('cache-control', 'private, max-age=31536000, immutable');   // キーはファイルごとに変わる
-  headers.set('accept-ranges', 'bytes');
   headers.set('x-content-type-options', 'nosniff');
   // 直接開かれても、中のスクリプトが動かないようにする
   headers.set('content-security-policy', "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'");
   const inline = thumb || (INLINE.test(f.content_type) && !url.searchParams.get('download'));
   headers.set('content-disposition', `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name)}`);
-  if (!('body' in obj)) return new Response(null, { status: 304, headers });
-  if (range && obj.range) {
-    const rr = obj.range as { offset?: number; length?: number };
-    const start = rr.offset ?? 0;
-    const end = start + (rr.length ?? obj.size - start) - 1;
-    headers.set('content-range', `bytes ${start}-${end}/${obj.size}`);
-    headers.set('content-length', String(end - start + 1));
-    return new Response(req.method === 'HEAD' ? null : obj.body, { status: 206, headers });
-  }
-  headers.set('content-length', String(obj.size));
-  return new Response(req.method === 'HEAD' ? null : obj.body, { headers });
+  return sendObject(req, obj, headers, range);
 }
 
 async function remove(env: Env, me: Member, id: number) {
