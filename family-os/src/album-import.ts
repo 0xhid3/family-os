@@ -79,7 +79,7 @@ export async function albumImport(req: Request, env: Env, path: string): Promise
   if (req.method === 'POST' && path === '/admin/album-import/dedupe') {
     const b: any = await req.json().catch(() => ({}));
     const rows = (await env.DB.prepare(
-      `SELECT id, album_id, file_name, status, r2_key, thumb_key FROM photos
+      `SELECT id, album_id, file_name, status, r2_key, thumb_key, view_key FROM photos
        WHERE (album_id, file_name) IN (SELECT album_id, file_name FROM photos WHERE file_name IS NOT NULL GROUP BY album_id, file_name HAVING count(*) > 1)
        ORDER BY album_id, file_name, (status = 'ready' AND thumb_key IS NOT NULL) DESC, id`,
     ).all<any>()).results;
@@ -92,7 +92,7 @@ export async function albumImport(req: Request, env: Env, path: string): Promise
     if (!b.dry_run) {
       for (let i = 0; i < drop.length; i += 100) {
         const part = drop.slice(i, i + 100);
-        await env.PHOTOS.delete(part.flatMap((p) => [p.r2_key, p.thumb_key].filter(Boolean)));
+        await env.PHOTOS.delete(part.flatMap((p) => [p.r2_key, p.thumb_key, p.view_key].filter(Boolean)));
         const ids = part.map((p) => p.id);
         const q = ids.map(() => '?').join(',');
         await env.DB.batch([

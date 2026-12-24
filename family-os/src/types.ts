@@ -5,6 +5,8 @@ export interface Env {
   APP_URL?: string; // 画面の URL(ログインのリンクに使う)
   ASSETS?: Fetcher; // 画面のファイル(public/)
   PHOTOS: R2Bucket; // アルバムの写真・動画
+  IMAGES?: ImagesBinding; // 写真を画面用に縮める(src/media-view.ts)
+  MEDIA?: MediaBinding;   // 動画を画面用に縮める(src/media-view.ts)
   AI?: Ai; // Workers AI(家族会議の録音の文字起こし。src/minutes-audio.ts)
   DEMO_DB?: D1Database; // デモモードのダミーデータ(src/demo.ts)。なければデモモードは使えない
   MAIL_FORWARD_TO?: string; // 家族メールの転送先(カンマ区切り。Email Routing で確認済みのアドレス)

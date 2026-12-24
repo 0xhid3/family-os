@@ -2,6 +2,7 @@ import { addLike, notifyThreadComment } from './feed';
 import type { Env, Member } from './types';
 import { atOf, sqlNow, toAt, todayJST } from './time';
 import { likeContains } from './like';
+import { imageView, parseRange, sendObject } from './media-view';
 
 // アルバムの API(画面から使う。ログインした家族だけ)。
 //   写真・動画の本体は R2 に置き、ここで権限を確かめてから配る。
@@ -37,7 +38,7 @@ export async function handleAlbumApi(req: Request, env: Env, me: Member, path: s
   }
   if ((m = path.match(/^\/api\/albums\/(\d+)\/photos$/)) && method === 'POST') return createPhoto(env, me, Number(m[1]), await body(req));
 
-  if ((m = path.match(/^\/api\/photos\/(\d+)\/(original|thumb)$/)) && method === 'PUT') return putFile(req, env, me, Number(m[1]), m[2] as 'original' | 'thumb');
+  if ((m = path.match(/^\/api\/photos\/(\d+)\/(original|thumb)$/)) && method === 'PUT') return putFile(req, env, me, Number(m[1]), m[2] as 'original' | 'thumb', defer);
   if ((m = path.match(/^\/api\/photos\/(\d+)\/multipart$/)) && method === 'POST') return startMultipart(env, me, Number(m[1]));
   if ((m = path.match(/^\/api\/photos\/(\d+)\/parts\/(\d+)$/)) && method === 'PUT') return putPart(req, env, me, Number(m[1]), Number(m[2]));
   if ((m = path.match(/^\/api\/photos\/(\d+)\/complete$/)) && method === 'POST') return completeMultipart(env, me, Number(m[1]), await body(req));
@@ -134,7 +135,7 @@ async function getAlbum(env: Env, me: Member, id: number) {
   ).bind(id).first<Json>();
   if (!album) return err('アルバムが見つかりません', 404);
   const photos = (await env.DB.prepare(
-    `SELECT p.id, p.kind, p.content_type, p.width, p.height, p.caption, p.taken_at, p.created_at, p.thumb_key IS NOT NULL AS has_thumb, p.file_name, p.size,
+    `SELECT p.id, p.kind, p.content_type, p.width, p.height, p.caption, p.taken_at, p.created_at, p.thumb_key IS NOT NULL AS has_thumb, p.view_key IS NOT NULL AS has_view, p.file_name, p.size,
        p.uploaded_by, (SELECT name FROM members WHERE id = p.uploaded_by) AS uploaded_by_name,
        (SELECT COALESCE(sum(l.taps), 0) FROM photo_likes l WHERE l.photo_id = p.id) AS likes,
        EXISTS (SELECT 1 FROM photo_likes l WHERE l.photo_id = p.id AND l.member_id = ?) AS liked,
@@ -183,8 +184,8 @@ async function deleteAlbum(env: Env, me: Member, id: number) {
   const album = await env.DB.prepare(`SELECT * FROM albums WHERE id = ?`).bind(id).first<Json>();
   if (!album) return err('アルバムが見つかりません', 404);
   if (!isParent(me) && album.created_by !== me.id) return err('アルバムを消せるのは、作った人か親だけです', 403);
-  const photos = (await env.DB.prepare(`SELECT r2_key, thumb_key FROM photos WHERE album_id = ?`).bind(id).all<{ r2_key: string; thumb_key: string | null }>()).results;
-  const keys = photos.flatMap((p) => [p.r2_key, p.thumb_key].filter(Boolean) as string[]);
+  const photos = (await env.DB.prepare(`SELECT r2_key, thumb_key, view_key FROM photos WHERE album_id = ?`).bind(id).all<{ r2_key: string; thumb_key: string | null; view_key: string | null }>()).results;
+  const keys = photos.flatMap((p) => [p.r2_key, p.thumb_key, p.view_key].filter(Boolean) as string[]);
   for (let i = 0; i < keys.length; i += 1000) await env.PHOTOS.delete(keys.slice(i, i + 1000));
   await env.DB.batch([
     env.DB.prepare(`DELETE FROM photo_likes WHERE photo_id IN (SELECT id FROM photos WHERE album_id = ?)`).bind(id),
@@ -234,7 +235,7 @@ async function createPhoto(env: Env, me: Member, albumId: number, b: Json) {
   return json({ ok: true, id: r!.id });
 }
 
-async function putFile(req: Request, env: Env, me: Member, id: number, which: 'original' | 'thumb') {
+async function putFile(req: Request, env: Env, me: Member, id: number, which: 'original' | 'thumb', defer?: (p: Promise<unknown>) => void) {
   const p = await env.DB.prepare(`SELECT * FROM photos WHERE id = ?`).bind(id).first<Json>();
   if (!p) return err('写真が見つかりません', 404);
   // サムネイルがまだない動画は、見た親の画面で作って足せる(上げたときに作れなかったもの)。子はほかの人の写真には足せない
@@ -250,6 +251,8 @@ async function putFile(req: Request, env: Env, me: Member, id: number, which: 'o
       env.DB.prepare(`UPDATE photos SET status = 'ready', size = ? WHERE id = ?`).bind(len, id),
       env.DB.prepare(`UPDATE albums SET updated_at = ${sqlNow()} WHERE id = ?`).bind(p.album_id),
     ]);
+    // 写真は、だれかが開く前に軽い版を作っておく(動画は10分ごとの処理で作る)
+    if (p.kind === 'image') defer?.(imageView(env, { ...p, size: len } as any));
   } else {
     if (len > MAX_THUMB) return err('サムネイルが大きすぎます', 413);
     const type = req.headers.get('content-type') ?? '';
@@ -314,24 +317,21 @@ async function getFile(req: Request, env: Env, id: number) {
   const url = new URL(req.url);
   const p = await env.DB.prepare(`SELECT * FROM photos WHERE id = ? AND status = 'ready'`).bind(id).first<Json>();
   if (!p) return new Response('not found', { status: 404 });
-  const wantThumb = url.searchParams.get('v') === 'thumb' && p.thumb_key;
-  const key = wantThumb ? p.thumb_key : p.r2_key;
+  const v = url.searchParams.get('v');
+  // 縮小画像のない動画に、動画の本体を返さない(画像の枠のために丸ごと読ませてしまう)
+  if (v === 'thumb' && !p.thumb_key && p.kind === 'video') return new Response('no thumbnail', { status: 404, headers: { 'cache-control': 'no-store' } });
+  const light = v === 'thumb' && p.thumb_key ? p.thumb_key
+    : v ? (p.kind === 'image' ? await imageView(env, p as any) : p.view_key) : null;
+  const key = light ?? p.r2_key;
 
-  // 動画のシークのため Range に対応する
-  const range = req.headers.get('range');
-  let r2Range: R2Range | undefined;
-  const mm = range?.match(/^bytes=(\d*)-(\d*)$/);
-  if (mm && (mm[1] || mm[2])) {
-    r2Range = mm[1] ? { offset: Number(mm[1]), ...(mm[2] ? { length: Number(mm[2]) - Number(mm[1]) + 1 } : {}) } : { suffix: Number(mm[2]) };
-  }
-  const obj = await env.PHOTOS.get(key, { range: r2Range, onlyIf: req.headers });
+  const range = parseRange(req);
+  const obj = await env.PHOTOS.get(key, { range, onlyIf: req.headers });
   if (!obj) return new Response('not found', { status: 404 });
 
   const headers = new Headers();
   obj.writeHttpMetadata(headers);
-  headers.set('etag', obj.httpEtag);
-  headers.set('cache-control', 'private, max-age=31536000, immutable'); // キーは上げ直すと変わる
-  headers.set('accept-ranges', 'bytes');
+  // キーは上げ直すと変わる。軽い版の代わりに元のファイルを返すときは、あとで軽い版に替わるので長く残さない
+  headers.set('cache-control', v && !light ? 'private, max-age=600' : 'private, max-age=31536000, immutable');
   headers.set('x-content-type-options', 'nosniff');
   // 直接開かれても、中のスクリプトが動かないようにする。写真・動画の形式でないもの(以前に上がったものも)はダウンロードにする
   headers.set('content-security-policy', "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'");
@@ -341,17 +341,7 @@ async function getFile(req: Request, env: Env, id: number) {
     const name = p.file_name || `photo-${id}${extOf('', p.content_type)}`;
     headers.set('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(name)}`);
   }
-  if (!('body' in obj)) return new Response(null, { status: 304, headers }); // If-None-Match が合った
-  if (r2Range && obj.range) {
-    const rr = obj.range as { offset?: number; length?: number };
-    const start = rr.offset ?? 0;
-    const end = start + (rr.length ?? obj.size - start) - 1;
-    headers.set('content-range', `bytes ${start}-${end}/${obj.size}`);
-    headers.set('content-length', String(end - start + 1));
-    return new Response(req.method === 'HEAD' ? null : obj.body, { status: 206, headers });
-  }
-  headers.set('content-length', String(obj.size));
-  return new Response(req.method === 'HEAD' ? null : obj.body, { headers });
+  return sendObject(req, obj, headers, range);
 }
 
 async function updatePhoto(env: Env, me: Member, id: number, b: Json) {
@@ -368,7 +358,7 @@ async function deletePhoto(env: Env, me: Member, id: number) {
   if (!isParent(me) && p.uploaded_by !== me.id) return err('消せるのは、上げた本人か親だけです', 403);
   // 分けて上げている途中なら、途中の部分を捨てる
   if (p.upload_id && p.status !== 'ready') { try { await env.PHOTOS.resumeMultipartUpload(p.r2_key, p.upload_id).abort(); } catch { /* もう終わっている */ } }
-  await env.PHOTOS.delete([p.r2_key, p.thumb_key].filter(Boolean));
+  await env.PHOTOS.delete([p.r2_key, p.thumb_key, p.view_key].filter(Boolean));
   await env.DB.batch([
     env.DB.prepare(`DELETE FROM photo_likes WHERE photo_id = ?`).bind(id),
     env.DB.prepare(`DELETE FROM photo_comments WHERE photo_id = ?`).bind(id),
