@@ -1,0 +1,70 @@
+name: 本番に出す
+
+# main に入ったら、D1 の migration を当ててから Worker を本番に出す。
+# 家族ごとの値はリポジトリに置かず、GitHub の Secrets から読む(family-os/docs/cloudflare-setup.md):
+#   CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID / FAMILY_OS_DOMAIN
+# このリポジトリは公開で、実行の記録もだれでも見られる。wrangler の出力は scripts/mask-log.sh に通す。
+on:
+  push:
+    branches: [main]
+    paths: ['family-os/**', '.github/workflows/deploy.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同時に2つ出さない。途中で止めない
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: family-os
+    env:
+      HAS_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+    steps:
+      - name: Secrets がまだないとき
+        if: env.HAS_TOKEN != 'true'
+        working-directory: .
+        run: echo "::warning::CLOUDFLARE_API_TOKEN がないので、本番には出していません(family-os/docs/cloudflare-setup.md)"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.HAS_TOKEN == 'true'
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: env.HAS_TOKEN == 'true'
+        with:
+          node-version: 24
+
+      - name: 確かめる
+        if: env.HAS_TOKEN == 'true'
+        run: |
+          npm ci
+          npx tsc --noEmit
+          node --check public/app.js
+
+      - name: 本番に出す
+        if: env.HAS_TOKEN == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          FAMILY_OS_DOMAIN: ${{ secrets.FAMILY_OS_DOMAIN }}
+        run: |
+          set -euo pipefail
+          for k in CLOUDFLARE_ACCOUNT_ID FAMILY_OS_DOMAIN; do
+            [ -n "${!k}" ] || { echo "::error::Secrets に $k がありません"; exit 1; }
+          done
+          echo "::group::戻すための目印(D1 Time Travel)"
+          npx wrangler d1 time-travel info family-os 2>&1 | sh scripts/mask-log.sh
+          echo "::endgroup::"
+          npx wrangler d1 migrations apply family-os --remote 2>&1 | sh scripts/mask-log.sh
+          npm run deploy 2>&1 | sh scripts/mask-log.sh

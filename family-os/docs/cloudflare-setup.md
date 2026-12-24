@@ -255,6 +255,23 @@ npx wrangler d1 migrations apply family-os --remote   # 新しい migrations が
 npm run deploy
 ```
 
+### main に入ったら自動で本番に出す(GitHub Actions。任意)
+
+`.github/workflows/deploy.yml` が、main に入るたびに型を確かめ、migrations を当ててから本番に出します。GitHub の画面(Actions →「本番に出す」→ Run workflow)から手でも動かせます。
+Secrets を入れるまでは何もしません。
+
+1. Cloudflare のダッシュボードの Account API tokens で、テンプレート「Edit Cloudflare Workers」からトークンを作る。権限に D1 の書き込みを足し、対象は使うアカウントとゾーンだけにする
+2. GitHub のリポジトリの Settings → Secrets and variables → Actions に入れる
+
+| Secret | 値 |
+|---|---|
+| `CLOUDFLARE_API_TOKEN` | 1 で作ったトークン |
+| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare のアカウントの ID |
+| `FAMILY_OS_DOMAIN` | 本番のドメイン(`.deploy.env` と同じ) |
+
+リポジトリが公開なら、実行の記録もだれでも見られます。Secrets は GitHub が伏せ、D1 の id・メール・workers.dev の URL は `scripts/mask-log.sh` が伏せます。
+migrations は Worker より先に当たるので、前の版の Worker でも動く形(列や表を足すだけ)で書きます。
+
 ### バックアップと戻し
 
 ```bash
