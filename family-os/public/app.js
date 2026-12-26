@@ -1374,6 +1374,46 @@ function wireMailActions(root, after) {
   });
 }
 
+// ───────── 天気 ─────────
+// ホームの上の帯。今日の天気だけを出し、押すとこれからの時間ごとと7日間を開く(src/weather.ts)
+const CLOUD = 'M7 18.5h9.5a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 6.6 11.6 3.5 3.5 0 0 0 7 18.5z';
+const CLOUD_UP = 'M7 14.5h9.5a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 6.6 7.6 3.5 3.5 0 0 0 7 14.5z';
+const WX_ICONS = {
+  sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4',
+  partly: `M8 3v1.5M3.5 5.5l1 1M2.5 10H4M12.5 5.5l-1 1M5.2 11.2A3.2 3.2 0 0 1 10.6 8.2${CLOUD}`,
+  cloud: CLOUD,
+  fog: `${CLOUD_UP}M6 18h12M8 21h8`,
+  rain: `${CLOUD_UP}M8.5 17.5l-1 3M12.5 17.5l-1 3M16.5 17.5l-1 3`,
+  snow: `${CLOUD_UP}M8 18v.01M12 18v.01M16 18v.01M10 21v.01M14 21v.01`,
+  thunder: `${CLOUD_UP}M12.5 14.5l-2.5 3.5h4l-2.5 3.5`,
+};
+const wxIcon = (k) => svg(WX_ICONS[k] ?? CLOUD, `fos-wx fos-wx--${k}`);
+const wxRain = (n) => (n == null ? '–' : `${n}%`);
+async function renderWeather(box) {
+  let w;
+  try { w = await api('get_weather'); }
+  catch (err) { box.innerHTML = `<p class="fos-weather__msg">${esc(err.message)}</p>`; return; }
+  if (!w.available) {
+    if (!state.isParent) { box.hidden = true; return; }
+    box.innerHTML = `<p class="fos-weather__msg"><a href="#/dept/living">${esc(w.reason)}</a></p>`;
+    return;
+  }
+  const d = w.days[0], t = today();
+  box.innerHTML = `<details>
+    <summary>
+      ${wxIcon(w.now.icon)}
+      <span class="fos-weather__now"><strong>${w.now.temp}°</strong>${esc(w.now.label)}</span>
+      ${d ? `<span class="fos-weather__day"><span><span class="fos-weather__max">${d.max}°</span> / <span class="fos-weather__min">${d.min}°</span></span><span>降水 ${wxRain(d.rain)}</span></span>` : ''}
+      ${svg('m6 9 6 6 6-6', 'fos-weather__chev')}
+    </summary>
+    <h2 class="fos-weather__h">これからの24時間</h2>
+    <ol class="fos-weather__hours" tabindex="0" aria-label="時間ごとの天気">${w.hourly.map((h, i) => `<li><span>${i ? `${+h.time.slice(11, 13)}時` : '今'}</span><span title="${esc(h.label)}">${wxIcon(h.icon)}<span class="fos-weather__sr">${esc(h.label)}</span></span><strong>${h.temp}°</strong><span class="fos-weather__rain">${wxRain(h.rain)}</span></li>`).join('')}</ol>
+    <h2 class="fos-weather__h">7日間</h2>
+    <ul class="fos-weather__days">${w.days.map((x) => `<li><span>${x.date === t ? '今日' : `${md(x.date)}(${x.weekday})`}</span>${wxIcon(x.icon)}<span class="fos-weather__label">${esc(x.label)}</span><span class="fos-weather__rain">${wxRain(x.rain)}</span><span><span class="fos-weather__max">${x.max}°</span> / <span class="fos-weather__min">${x.min}°</span></span></li>`).join('')}</ul>
+    <p class="fos-weather__src">${esc(w.area)} · ${w.fetched_at.slice(11, 16)} 時点${w.stale ? '(新しい予報を取れませんでした)' : ''} · <a href="${esc(w.source.url)}" target="_blank" rel="noopener">Weather data by ${esc(w.source.name)}</a></p>
+  </details>`;
+}
+
 async function viewHome(main) {
   const name = state.ctx.me.name;
   const t = today();
@@ -1381,6 +1421,7 @@ async function viewHome(main) {
   const greet = hour < 10 ? 'おはようございます' : hour < 18 ? 'こんにちは' : 'おつかれさまです';
   main.innerHTML = `
     ${pageHead(`${greet}、${esc(name)}さん`, `${t.replace(/-/g, '/')} ${weekday(t)}曜日`)}
+    <section class="fos-card fos-weather" id="weather-card" aria-label="天気">${skel('lines', 1)}</section>
     <div class="fos-home">
       <section class="fos-card fos-feed">
         <div class="fos-tabs" role="tablist">${FEED_TABS.filter((x) => state.isParent || x.kind !== 'mail').map((x, i) => `<button class="fos-tab ${i === 0 ? 'is-active' : ''}" role="tab" data-kind="${x.kind}" aria-selected="${i === 0}">${x.label}</button>`).join('')}</div>
@@ -1405,6 +1446,8 @@ async function viewHome(main) {
         </section>
       </aside>
     </div>`;
+
+  renderWeather($('#weather-card'));
 
   // 1年前の今日(同じ月日に撮った写真)。なければ出さない
   getJSON('/api/albums/memories').then((m) => {
