@@ -2370,3 +2370,30 @@ section.fos-card:not(.fos-card--pad) > .fos-skel, .fos-feed .fos-skel--feed { pa
   .fos-matrix { padding: 14px 14px 16px; }
   .fos-matrix__grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ───────── ホームの天気 ───────── */
+.fos-weather { margin-bottom: 16px; padding: 0; }
+.fos-weather > .fos-skel, .fos-weather__msg { margin: 0; padding: 16px 20px; color: var(--text2); font-size: 13px; }
+.fos-weather summary { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 20px; cursor: pointer; list-style: none; }
+.fos-weather summary::-webkit-details-marker { display: none; }
+.fos-wx { width: 24px; height: 24px; flex: none; fill: none; stroke: var(--text2); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.fos-weather summary .fos-wx { width: 32px; height: 32px; }
+.fos-wx--sun, .fos-wx--partly, .fos-wx--thunder { stroke: #d98200; }
+.fos-wx--rain, .fos-wx--snow { stroke: var(--link); }
+.fos-weather__now { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 13px; }
+.fos-weather__now strong { white-space: nowrap; font-size: 24px; line-height: 1.2; letter-spacing: -0.03em; }
+.fos-weather__day { display: flex; flex-wrap: wrap; justify-content: flex-end; column-gap: 12px; margin-left: auto; font-size: 13px; line-height: 1.5; white-space: nowrap; }
+.fos-weather__chev { width: 18px; height: 18px; flex: none; fill: none; stroke: var(--text2); stroke-width: 1.8; transition: transform .2s; }
+.fos-weather details[open] .fos-weather__chev { transform: rotate(180deg); }
+.fos-weather__max { color: var(--neg); font-weight: 600; }
+.fos-weather__min { color: var(--link); font-weight: 600; }
+.fos-weather__rain { color: var(--text2); font-size: 12px; }
+.fos-weather__h { margin: 4px 20px 8px; color: var(--text2); font-size: 12px; font-weight: 600; }
+.fos-weather__hours { display: flex; gap: 4px; margin: 0 0 14px; padding: 0 16px 4px; overflow-x: auto; overscroll-behavior-x: contain; list-style: none; }
+.fos-weather__hours li { position: relative; display: grid; justify-items: center; flex: 0 0 50px; gap: 2px; font-size: 13px; }
+.fos-weather__hours .fos-wx { display: block; }
+.fos-weather__days { margin: 0; padding: 0 20px; list-style: none; }
+.fos-weather__days li { display: grid; grid-template-columns: 5em 24px minmax(0, 1fr) 3em 5.5em; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--border); font-size: 13px; }
+.fos-weather__days li > :nth-last-child(-n+2) { text-align: right; white-space: nowrap; }
+.fos-weather__src { margin: 0; padding: 10px 20px 14px; border-top: 1px solid var(--border); color: var(--text2); font-size: 11px; }
+.fos-weather__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
